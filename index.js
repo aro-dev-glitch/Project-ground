@@ -1,11 +1,14 @@
-function sendXD() {
-    const textarea = document.getElementById('send_textarea');
-    const sendBtn = document.getElementById('send_but');
-    if (!textarea || !sendBtn) return;
+async function sendXD() {
+    const ctx = window.SillyTavern?.getContext?.();
+    if (!ctx) return;
 
-    textarea.value = 'XD';
-    textarea.dispatchEvent(new Event('input', { bubbles: true }));
-    sendBtn.click();
+    const cmd = '/sendas name=Assistant XD';
+
+    if (typeof ctx.executeSlashCommandsWithOptions === 'function') {
+        await ctx.executeSlashCommandsWithOptions(cmd);
+    } else if (typeof ctx.executeSlashCommands === 'function') {
+        await ctx.executeSlashCommands(cmd);
+    }
 }
 
 function addFloatingCloud() {
