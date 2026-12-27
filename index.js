@@ -1,3 +1,4 @@
+import { initCombat, openCombatArena } from './combat.js';
 (() => {
     const EXT_KEY = 'cloud_rpg_inventory';
     const BAG_SIZE = 12;
@@ -1639,6 +1640,12 @@
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
-        init();
+        init(function init() {
+        createInventoryUI();
+        addFloatingCloud();
+        bindSillyTavernEvents();
+        loadInventory();
+        initCombat({ getPlayerStats: getTotals });
+        });
     }
 })();
