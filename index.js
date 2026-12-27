@@ -14,6 +14,22 @@
         a: '#88bed8', A: '#d4f2ff',
     };
 
+    const VALID_SLOT_TYPES = ['weapon', 'armor', 'acc', 'consumable', 'misc'];
+    const FALLBACK_ICON_BY_SLOT = {
+        weapon: 'sword',
+        armor: 'ironArmor',
+        acc: 'ring',
+        consumable: 'hpPotion',
+        misc: 'coins',
+    };
+    const DEFAULT_TYPE_LABEL = {
+        weapon: 'Weapon',
+        armor: 'Armor',
+        acc: 'Accessory',
+        consumable: 'Consumable',
+        misc: 'Item',
+    };
+
     function bakeSpriteUrl(rows, palette, label) {
         if (!rows || !rows.length) return '';
         const h = rows.length;
@@ -40,6 +56,43 @@
                 cx.fillRect(x, y, 1, 1);
             }
         }
+        return c.toDataURL('image/png');
+    }
+
+    function bakeCustomGridUrl(rawGrid, palette) {
+        if (!Array.isArray(rawGrid) || rawGrid.length === 0) return null;
+
+        const rows = rawGrid
+            .filter((r) => typeof r === 'string')
+            .slice(0, 16)
+            .map((r) => r.slice(0, 16));
+
+        if (!rows.length) return null;
+
+        const c = document.createElement('canvas');
+        c.width = 16;
+        c.height = 16;
+        const cx = c.getContext('2d');
+
+        const yOffset = Math.max(0, Math.floor((16 - rows.length) / 2));
+        let drawnPixels = 0;
+
+        for (let y = 0; y < rows.length; y++) {
+            const row = rows[y];
+            const xOffset = Math.max(0, Math.floor((16 - row.length) / 2));
+            for (let x = 0; x < row.length; x++) {
+                const ch = row[x];
+                if (ch === '.' || ch === ' ') continue;
+                const col = palette[ch];
+                if (!col) continue;
+                cx.fillStyle = col;
+                cx.fillRect(x + xOffset, y + yOffset, 1, 1);
+                drawnPixels++;
+            }
+        }
+
+        // Ignore blank/garbage grids so fallback icon takes over
+        if (drawnPixels < 4) return null;
         return c.toDataURL('image/png');
     }
 
@@ -367,6 +420,9 @@
         t.dataUrl = bakeSpriteUrl(t.grid, PAL, key);
     });
 
+    // Per-chat AI-created custom items (rebuilt on loadInventory)
+    let customItems = {};
+
     const EQUIP_KEYS = ['weapon1', 'weapon2', 'armor', 'acc1', 'acc2'];
     const EQUIP_TYPE = {
         weapon1: 'weapon',
@@ -421,6 +477,184 @@
     const bagEls = [];
     let ui = {};
 
+    // ---------- Item Lookup & Custom Items ----------
+
+    function getItemTemplate(id) {
+        if (!id) return null;
+        return ITEM_TEMPLATES[id] || customItems[id] || null;
+    }
+
+    function resolveItemId(rawId) {
+        if (!rawId) return null;
+        if (ITEM_TEMPLATES[rawId] || customItems[rawId]) return rawId;
+        const lower = String(rawId).toLowerCase();
+        return (
+            Object.keys(ITEM_TEMPLATES).find((k) => k.toLowerCase() === lower) ||
+            Object.keys(customItems).find((k) => k.toLowerCase() === lower) ||
+            null
+        );
+    }
+
+    function isStackable(id) {
+        const type = getItemTemplate(id)?.slotType;
+        return type === 'consumable' || type === 'misc';
+    }
+
+    function sanitizeCustomId(rawId, fallbackName) {
+        let base = String(rawId || fallbackName || 'custom_item')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '')
+            .slice(0, 32);
+
+        if (!base) base = 'custom_item';
+        // Never overwrite built-in template IDs
+        if (ITEM_TEMPLATES[base]) {
+            base = `${base}_custom`;
+        }
+        return base;
+    }
+
+    function clampStat(val) {
+        const n = Math.floor(Number(val));
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.min(999, n));
+    }
+
+    function sanitizeColor(raw) {
+        if (typeof raw !== 'string') return '#78c8ff';
+        const trimmed = raw.trim();
+        return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed) ? trimmed : '#78c8ff';
+    }
+
+    function buildCustomItem(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+
+        const name = String(raw.name || 'Custom Item').trim().slice(0, 28) || 'Custom Item';
+        const id = sanitizeCustomId(raw.id, name);
+
+        const rawSlot = String(raw.slotType || 'misc').toLowerCase();
+        const slotType = VALID_SLOT_TYPES.includes(rawSlot) ? rawSlot : 'misc';
+
+        const typeLabel = typeof raw.typeLabel === 'string' && raw.typeLabel.trim()
+            ? raw.typeLabel.trim().slice(0, 24)
+            : DEFAULT_TYPE_LABEL[slotType];
+
+        const color = sanitizeColor(raw.color);
+        const stats = {
+            atk: clampStat(raw.stats?.atk),
+            def: clampStat(raw.stats?.def),
+            mag: clampStat(raw.stats?.mag),
+        };
+        const desc = typeof raw.desc === 'string' && raw.desc.trim()
+            ? raw.desc.trim().slice(0, 180)
+            : 'A unique item forged during your adventure.';
+
+        const fallbackKey = (typeof raw.icon === 'string' && ITEM_TEMPLATES[raw.icon])
+            ? raw.icon
+            : FALLBACK_ICON_BY_SLOT[slotType];
+
+        const cleanGrid = Array.isArray(raw.grid)
+            ? raw.grid.filter((r) => typeof r === 'string').slice(0, 16).map((r) => r.slice(0, 16))
+            : null;
+
+        const customUrl = cleanGrid ? bakeCustomGridUrl(cleanGrid, PAL) : null;
+        const usedCustomArt = Boolean(customUrl);
+        const dataUrl = customUrl || ITEM_TEMPLATES[fallbackKey].dataUrl;
+
+        return {
+            id,
+            def: {
+                name,
+                slotType,
+                typeLabel,
+                color,
+                stats,
+                desc,
+                icon: fallbackKey,
+                grid: usedCustomArt ? cleanGrid : null,
+            },
+            runtime: {
+                name,
+                slotType,
+                typeLabel,
+                color,
+                stats,
+                desc,
+                icon: fallbackKey,
+                grid: usedCustomArt ? cleanGrid : null,
+                dataUrl,
+                isCustom: true,
+                usedCustomArt,
+            },
+        };
+    }
+
+    function extractCreateItemTags(text) {
+        const found = [];
+        const marker = '[CREATE_ITEM:';
+        const upper = text.toUpperCase();
+        let pos = 0;
+
+        while (pos < text.length) {
+            const start = upper.indexOf(marker, pos);
+            if (start === -1) break;
+
+            let i = start + marker.length;
+            while (i < text.length && /\s/.test(text[i])) i++;
+            if (text[i] !== '{') {
+                pos = start + marker.length;
+                continue;
+            }
+
+            let depth = 0;
+            let inString = false;
+            let escaped = false;
+            const jsonStart = i;
+            let jsonEnd = -1;
+
+            for (; i < text.length; i++) {
+                const ch = text[i];
+                if (inString) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (ch === '\\') {
+                        escaped = true;
+                    } else if (ch === '"') {
+                        inString = false;
+                    }
+                } else {
+                    if (ch === '"') inString = true;
+                    else if (ch === '{') depth++;
+                    else if (ch === '}') {
+                        depth--;
+                        if (depth === 0) {
+                            jsonEnd = i + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (jsonEnd === -1) {
+                found.push({ ok: false, error: 'Unclosed JSON in CREATE_ITEM tag.' });
+                break;
+            }
+
+            let closeIdx = jsonEnd;
+            while (closeIdx < text.length && /\s/.test(text[closeIdx])) closeIdx++;
+            if (text[closeIdx] !== ']') {
+                found.push({ ok: false, error: 'Missing closing ] in CREATE_ITEM tag.' });
+                pos = jsonEnd;
+                continue;
+            }
+
+            found.push({ ok: true, rawJson: text.slice(jsonStart, jsonEnd) });
+            pos = closeIdx + 1;
+        }
+        return found;
+    }
+
     // ---------- SillyTavern Helpers & Persistence ----------
 
     function getCtx() {
@@ -429,18 +663,6 @@
 
     function hasActiveChat(ctx) {
         return Boolean(ctx && ctx.chatMetadata && (ctx.chatId || ctx.groupId));
-    }
-
-    function resolveItemId(rawId) {
-        if (!rawId) return null;
-        if (ITEM_TEMPLATES[rawId]) return rawId;
-        const lower = String(rawId).toLowerCase();
-        return Object.keys(ITEM_TEMPLATES).find((k) => k.toLowerCase() === lower) || null;
-    }
-
-    function isStackable(id) {
-        const type = ITEM_TEMPLATES[id]?.slotType;
-        return type === 'consumable' || type === 'misc';
     }
 
     function sanitizeEntry(entry) {
@@ -452,6 +674,7 @@
     }
 
     function resetStateToDefaults() {
+        customItems = {};
         EQUIP_KEYS.forEach((k) => {
             equipped[k] = null;
         });
@@ -467,10 +690,11 @@
         EQUIP_KEYS.forEach((k) => {
             const entry = equipped[k];
             if (!entry) return;
-            const s = ITEM_TEMPLATES[entry.id].stats;
-            atk += s.atk;
-            def += s.def;
-            mag += s.mag;
+            const tmpl = getItemTemplate(entry.id);
+            if (!tmpl) return;
+            atk += tmpl.stats.atk;
+            def += tmpl.stats.def;
+            mag += tmpl.stats.mag;
         });
         return { atk, def, mag };
     }
@@ -478,8 +702,8 @@
     function buildInventoryPrompt() {
         const slotLine = (key, label) => {
             const entry = equipped[key];
-            const val = entry ? ITEM_TEMPLATES[entry.id].name : 'None';
-            return `${label}: ${val}`;
+            const tmpl = entry ? getItemTemplate(entry.id) : null;
+            return `${label}: ${tmpl ? tmpl.name : 'None'}`;
         };
 
         const { atk, def, mag } = getTotals();
@@ -488,11 +712,15 @@
         const bagItems = bag
             .filter(Boolean)
             .map((item) => {
-                const name = ITEM_TEMPLATES[item.id].name;
+                const name = getItemTemplate(item.id)?.name || item.id;
                 return item.qty > 1 ? `${name} x${item.qty}` : name;
             });
 
-        const validIds = Object.entries(ITEM_TEMPLATES)
+        const builtInIds = Object.entries(ITEM_TEMPLATES)
+            .map(([id, t]) => `${id} (${t.name})`)
+            .join(', ');
+
+        const customIds = Object.entries(customItems)
             .map(([id, t]) => `${id} (${t.name})`)
             .join(', ');
 
@@ -515,11 +743,16 @@
             '',
             '[INVENTORY COMMANDS]',
             'Always trust [INVENTORY] above over older chat history.',
-            'When the player gains, loses, or uses an item in the story, include a tag at the very end of your reply:',
-            '- Add: [ADD_ITEM: item_id, qty]',
-            '- Remove: [REMOVE_ITEM: item_id, qty]',
-            `Valid item_id values: ${validIds}.`,
-            'Use only exact item_id values. Do not output tags unless items actually changed.'
+            'Output tags ONLY at the very end of your reply when items actually change:',
+            '- Add existing item: [ADD_ITEM: item_id, qty]',
+            '- Remove existing item: [REMOVE_ITEM: item_id, qty]',
+            '- Create brand-new item and add to bag:',
+            '  [CREATE_ITEM: {"id":"frost_dagger","name":"Frost Dagger","slotType":"weapon","color":"#78c8ff","stats":{"atk":12,"def":0,"mag":6},"desc":"Blade of glacier ice.","icon":"sword","qty":1,"grid":["...16 strings of 16 chars..."]}]',
+            'CREATE_ITEM rules:',
+            '- slotType: weapon | armor | acc | consumable | misc (stats 0..999).',
+            '- icon (fallback if grid is omitted/invalid): sword, axe, staff, ironArmor, crimsonArmor, ring, amulet, artifact, hpPotion, coins.',
+            '- grid (optional): 16 strings of 16 chars using .=empty, K=black outline, f=dark violet, S=dark gray, L=silver, W=white, g=dark gold, G=gold, Y=yellow, b=dark brown, B=brown, t=tan, r=dark red, R=red, p=pink, u=dark blue, U=blue, c=cyan, v=dark green, V=green, e=lime, a=pale cyan, A=ice white.',
+            `Valid item_id values: ${builtInIds}${customIds ? `, ${customIds}` : ''}.`
         );
 
         return lines.join('\n');
@@ -550,8 +783,23 @@
             cleanEquipped[k] = equipped[k] ? { id: equipped[k].id, qty: equipped[k].qty } : null;
         });
 
+        const cleanCustom = {};
+        Object.entries(customItems).forEach(([id, t]) => {
+            cleanCustom[id] = {
+                name: t.name,
+                slotType: t.slotType,
+                typeLabel: t.typeLabel,
+                color: t.color,
+                stats: { ...t.stats },
+                desc: t.desc,
+                icon: t.icon,
+                grid: t.grid || null,
+            };
+        });
+
         ctx.chatMetadata[EXT_KEY] = {
-            version: 1,
+            version: 2,
+            customItems: cleanCustom,
             equipped: cleanEquipped,
             bag: bag.map((item) => (item ? { id: item.id, qty: item.qty } : null)),
             lastResult: lastActionResult,
@@ -572,6 +820,18 @@
         const saved = hasActiveChat(ctx) ? ctx.chatMetadata[EXT_KEY] : null;
 
         if (saved && typeof saved === 'object') {
+            // 1. Rebuild custom items BEFORE restoring equipped & bag
+            customItems = {};
+            if (saved.customItems && typeof saved.customItems === 'object') {
+                Object.entries(saved.customItems).forEach(([rawKey, rawDef]) => {
+                    const built = buildCustomItem({ ...rawDef, id: rawKey });
+                    if (built) {
+                        customItems[built.id] = built.runtime;
+                    }
+                });
+            }
+
+            // 2. Restore equipped & bag
             EQUIP_KEYS.forEach((k) => {
                 equipped[k] = sanitizeEntry(saved.equipped?.[k]);
             });
@@ -605,7 +865,7 @@
         clearTimeout(globalToastTimer);
         globalToastTimer = setTimeout(() => {
             globalToastEl.className = '';
-        }, 3200);
+        }, 3500);
     }
 
     function addItemToBag(rawId, rawQty) {
@@ -615,7 +875,7 @@
         }
 
         const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
-        const name = ITEM_TEMPLATES[id].name;
+        const name = getItemTemplate(id).name;
 
         if (isStackable(id)) {
             const existingIdx = bag.findIndex((b) => b && b.id === id);
@@ -631,7 +891,6 @@
             return { ok: true, message: `Added ${qty}x ${name}.` };
         }
 
-        // Non-stackable gear takes 1 slot per item
         let added = 0;
         for (let i = 0; i < qty; i++) {
             const emptyIdx = bag.findIndex((b) => b === null);
@@ -656,7 +915,7 @@
         }
 
         const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
-        const name = ITEM_TEMPLATES[id].name;
+        const name = getItemTemplate(id).name;
 
         const owned = bag.reduce((sum, item) => sum + (item && item.id === id ? item.qty : 0), 0);
         if (owned < qty) {
@@ -683,6 +942,44 @@
         };
     }
 
+    function createAndAddCustomItem(rawJson) {
+        let parsed;
+        try {
+            parsed = JSON.parse(rawJson);
+        } catch (err) {
+            return { ok: false, message: `FAILED: Invalid CREATE_ITEM JSON (${err.message}).` };
+        }
+
+        const built = buildCustomItem(parsed);
+        if (!built) {
+            return { ok: false, message: 'FAILED: Invalid custom item data.' };
+        }
+
+        const qty = Math.max(1, Math.min(999, Math.floor(Number(parsed.qty) || 1)));
+        const hadPrev = Object.prototype.hasOwnProperty.call(customItems, built.id);
+        const prevRuntime = customItems[built.id];
+
+        customItems[built.id] = built.runtime;
+        const addResult = addItemToBag(built.id, qty);
+
+        // If bag was full and it was brand new, don't leave unused custom data behind
+        if (!addResult.ok && !hadPrev && addResult.message.includes('Bag is full')) {
+            delete customItems[built.id];
+            return { ok: false, message: `FAILED: Bag is full, could not create ${built.runtime.name}.` };
+        }
+        if (!addResult.ok && hadPrev && !addResult.message.includes('filled up')) {
+            customItems[built.id] = prevRuntime;
+        }
+
+        const artNote = built.runtime.usedCustomArt ? 'custom pixel art' : 'fallback icon';
+        return {
+            ok: addResult.ok,
+            message: addResult.ok
+                ? `Created ${built.runtime.name} (${artNote})! ${addResult.message}`
+                : addResult.message,
+        };
+    }
+
     function processMessageTags(messageIndex) {
         const ctx = getCtx();
         if (!hasActiveChat(ctx) || !Array.isArray(ctx.chat)) return;
@@ -696,23 +993,68 @@
         }
         if (msg.extra[EXT_KEY]?.processed) return;
 
+        const createTags = extractCreateItemTags(msg.mes);
         const matches = [...msg.mes.matchAll(TAG_REGEX)];
-        if (matches.length === 0) return;
+        if (createTags.length === 0 && matches.length === 0) return;
 
-        const results = [];
-        let hasFailure = false;
-
+        const removes = [];
+        const adds = [];
         for (const match of matches) {
             const action = match[1].toUpperCase();
             const rawId = match[2];
             const rawQty = match[3] ? Number(match[3]) : 1;
+            if (action === 'REMOVE_ITEM') removes.push({ rawId, rawQty });
+            else adds.push({ rawId, rawQty });
+        }
 
-            const outcome = action === 'ADD_ITEM'
-                ? addItemToBag(rawId, rawQty)
-                : removeItemFromBag(rawId, rawQty);
+        const results = [];
+        let hasFailure = false;
 
-            results.push(outcome.message);
-            if (!outcome.ok) hasFailure = true;
+        // 1. Atomic check: verify every REMOVE_ITEM can be paid BEFORE mutating anything
+        const needed = {};
+        for (const { rawId, rawQty } of removes) {
+            const id = resolveItemId(rawId);
+            if (!id) {
+                results.push(`FAILED: Unknown item "${rawId}".`);
+                hasFailure = true;
+                continue;
+            }
+            const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
+            needed[id] = (needed[id] || 0) + qty;
+        }
+
+        for (const [id, needQty] of Object.entries(needed)) {
+            const owned = bag.reduce((sum, item) => sum + (item && item.id === id ? item.qty : 0), 0);
+            if (owned < needQty) {
+                results.push(`FAILED: Not enough ${getItemTemplate(id).name} (have ${owned}, need ${needQty}).`);
+                hasFailure = true;
+            }
+        }
+
+        // 2. Execute all-or-nothing
+        if (hasFailure) {
+            if (adds.length > 0 || createTags.length > 0) {
+                results.push('Trade cancelled — no items were added or removed.');
+            }
+        } else {
+            for (const { rawId, rawQty } of removes) {
+                results.push(removeItemFromBag(rawId, rawQty).message);
+            }
+            for (const { rawId, rawQty } of adds) {
+                const outcome = addItemToBag(rawId, rawQty);
+                results.push(outcome.message);
+                if (!outcome.ok) hasFailure = true;
+            }
+            for (const tag of createTags) {
+                if (!tag.ok) {
+                    results.push(`FAILED: ${tag.error}`);
+                    hasFailure = true;
+                    continue;
+                }
+                const outcome = createAndAddCustomItem(tag.rawJson);
+                results.push(outcome.message);
+                if (!outcome.ok) hasFailure = true;
+            }
         }
 
         msg.extra[EXT_KEY] = { processed: true };
@@ -824,14 +1166,15 @@
     function equipFromBag(bagIdx, forcedSlot = null) {
         const entry = bag[bagIdx];
         if (!entry) return;
-        const tmpl = ITEM_TEMPLATES[entry.id];
+        const tmpl = getItemTemplate(entry.id);
+        if (!tmpl) return;
 
         if (tmpl.slotType === 'consumable') {
             entry.qty--;
             if (entry.qty <= 0) bag[bagIdx] = null;
-            lastActionResult = `Player drank ${tmpl.name} (+50 HP).`;
+            lastActionResult = `Player used ${tmpl.name}.`;
             const saved = saveInventory();
-            showToast(`Drank ${tmpl.name} (+50 HP)${saved ? '' : ' (open a chat to save)'}`, !saved);
+            showToast(`Used ${tmpl.name}${saved ? '' : ' (open a chat to save)'}`, !saved);
             renderAll();
             return;
         }
@@ -880,13 +1223,13 @@
             showToast('Bag is full!', true);
             return;
         }
-        const tmpl = ITEM_TEMPLATES[entry.id];
+        const tmpl = getItemTemplate(entry.id);
         bag[emptyIdx] = entry;
         equipped[slotKey] = null;
         selection = { area: 'bag', key: emptyIdx };
-        lastActionResult = `Player unequipped ${tmpl.name} from ${EQUIP_LABEL[slotKey]}.`;
+        lastActionResult = `Player unequipped ${tmpl ? tmpl.name : entry.id} from ${EQUIP_LABEL[slotKey]}.`;
         const saved = saveInventory();
-        showToast(`Unequipped ${tmpl.name}${saved ? '' : ' (open a chat to save)'}`, !saved);
+        showToast(`Unequipped ${tmpl ? tmpl.name : entry.id}${saved ? '' : ' (open a chat to save)'}`, !saved);
         renderAll();
     }
 
@@ -901,8 +1244,8 @@
         const { btn, img, qty } = slotRef;
         btn.className = 'st-inv-slot' + (isActive ? ' active' : '') + (isCompatible ? ' highlight' : '');
 
-        if (entry) {
-            const tmpl = ITEM_TEMPLATES[entry.id];
+        const tmpl = entry ? getItemTemplate(entry.id) : null;
+        if (entry && tmpl) {
             if (img.getAttribute('src') !== tmpl.dataUrl) {
                 img.src = tmpl.dataUrl;
             }
@@ -933,12 +1276,13 @@
 
     function renderInspector() {
         const entry = selection.area === 'bag' ? bag[selection.key] : equipped[selection.key];
+        const tmpl = entry ? getItemTemplate(entry.id) : null;
         const bagFull = bag.every((b) => b !== null);
 
         ui.actionBtn.style.display = 'block';
         ui.altBtn.style.display = 'none';
 
-        if (!entry) {
+        if (!entry || !tmpl) {
             ui.zoom.removeAttribute('src');
             ui.zoom.style.visibility = 'hidden';
             ui.name.textContent = 'Empty Slot';
@@ -953,7 +1297,6 @@
             return;
         }
 
-        const tmpl = ITEM_TEMPLATES[entry.id];
         if (ui.zoom.getAttribute('src') !== tmpl.dataUrl) {
             ui.zoom.src = tmpl.dataUrl;
         }
@@ -972,7 +1315,7 @@
             ui.actionBtn.onclick = () => unequipSlot(selection.key);
         } else if (tmpl.slotType === 'consumable') {
             ui.actionBtn.disabled = false;
-            ui.actionBtn.textContent = 'Drink (+50 HP)';
+            ui.actionBtn.textContent = 'Use';
             ui.actionBtn.className = 'st-inv-btn';
             ui.actionBtn.onclick = () => equipFromBag(selection.key);
         } else if (['weapon', 'armor', 'acc'].includes(tmpl.slotType)) {
@@ -1005,7 +1348,7 @@
     function renderAll() {
         let selectedSlotType = null;
         if (selection.area === 'bag' && bag[selection.key]) {
-            selectedSlotType = ITEM_TEMPLATES[bag[selection.key].id].slotType;
+            selectedSlotType = getItemTemplate(bag[selection.key].id)?.slotType || null;
         }
 
         EQUIP_KEYS.forEach((key) => {
@@ -1093,7 +1436,7 @@
 
                         <div class="st-inv-section-title">Inventory Bag</div>
                         <div class="st-inv-bag-grid" id="st-inv-bag-grid"></div>
-                        <div class="st-inv-hint">Saved per chat &bull; Synced to AI prompt &bull; Double-tap (or button) to Equip / Unequip.</div>
+                        <div class="st-inv-hint">Saved per chat &bull; Synced to AI prompt &bull; Supports AI-created pixel art items.</div>
                     </div>
 
                     <div class="st-inv-inspector">
