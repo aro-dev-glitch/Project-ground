@@ -1,8 +1,35 @@
 import { initCombat, openCombatArena } from './combat.js';
+
 (() => {
     const EXT_KEY = 'cloud_rpg_inventory';
     const BAG_SIZE = 12;
     const TAG_REGEX = /\[(ADD_ITEM|REMOVE_ITEM):\s*([a-zA-Z0-9_]+)(?:\s*,\s*(\d+))?\]/gi;
+
+    const DEFAULT_BASE_STATS = {
+        str: 10,
+        dex: 10,
+        int: 10,
+        cha: 10,
+        hp: 200,
+    };
+
+    const DEFAULT_PROMPT_TEMPLATE = [
+        '{{INVENTORY}}',
+        '',
+        '[INVENTORY COMMANDS]',
+        'Always trust [INVENTORY] above over older chat history.',
+        'Output tags ONLY at the very end of your reply when items actually change:',
+        '- Add existing item: [ADD_ITEM: item_id, qty]',
+        '- Remove existing item: [REMOVE_ITEM: item_id, qty]',
+        '- Create brand-new item and add to bag:',
+        '  [CREATE_ITEM: {"id":"frost_dagger","name":"Frost Dagger","slotType":"weapon","color":"#78c8ff","stats":{"atk":12,"def":0,"mag":6},"desc":"Blade of glacier ice.","icon":"sword","qty":1,"grid":["...16 strings of 16 chars..."]}]',
+        'CREATE_ITEM rules:',
+        '- slotType: weapon | armor | acc | consumable | misc.',
+        '- stats (0..999): atk (physical), mag (magic), def, str, dex, int, cha, hp.',
+        '- icon (fallback if grid is omitted/invalid): sword, axe, staff, ironArmor, crimsonArmor, ring, amulet, artifact, hpPotion, coins.',
+        '- grid (optional): 16 strings of 16 chars using .=empty, K=black outline, f=dark violet, S=dark gray, L=silver, W=white, g=dark gold, G=gold, Y=yellow, b=dark brown, B=brown, t=tan, r=dark red, R=red, p=pink, u=dark blue, U=blue, c=cyan, v=dark green, V=green, e=lime, a=pale cyan, A=ice white.',
+        'Valid item_id values: {{ITEM_IDS}}.',
+    ].join('\n');
 
     const PAL = {
         K: '#16141c', f: '#2c263d',
@@ -92,7 +119,6 @@ import { initCombat, openCombatArena } from './combat.js';
             }
         }
 
-        // Ignore blank/garbage grids so fallback icon takes over
         if (drawnPixels < 4) return null;
         return c.toDataURL('image/png');
     }
@@ -161,7 +187,7 @@ import { initCombat, openCombatArena } from './combat.js';
             typeLabel: 'Weapon',
             color: '#78c8ff',
             stats: { atk: 14, def: 1, mag: 0 },
-            desc: 'Balanced steel sword. Fits in either Weapon slot.',
+            desc: 'Balanced steel sword. Scales with STR.',
             grid: [
                 '............KKKK',
                 '...........KWWWK',
@@ -187,7 +213,7 @@ import { initCombat, openCombatArena } from './combat.js';
             typeLabel: 'Weapon',
             color: '#ff8a94',
             stats: { atk: 19, def: 0, mag: 0 },
-            desc: 'Heavy double-bit iron axe for brute melee damage.',
+            desc: 'Heavy double-bit iron axe. Scales with STR.',
             grid: [
                 '................',
                 '......KKKKK.....',
@@ -213,7 +239,7 @@ import { initCombat, openCombatArena } from './combat.js';
             typeLabel: 'Weapon',
             color: '#ffe868',
             stats: { atk: 6, def: 0, mag: 18 },
-            desc: 'Crowned with an ember orb. Boosts spellcasting power.',
+            desc: 'Crowned with an ember orb. Magic damage scales with INT.',
             grid: [
                 '...........KKK..',
                 '..........KYRYK.',
@@ -291,7 +317,7 @@ import { initCombat, openCombatArena } from './combat.js';
             typeLabel: 'Ring (Accessory)',
             color: '#ff8a94',
             stats: { atk: 6, def: 2, mag: 3 },
-            desc: 'Gold band set with a blood ruby. Fits in Ring/Necklace/Artifact slots.',
+            desc: 'Gold band set with a blood ruby.',
             grid: [
                 '................',
                 '......KKKK......',
@@ -317,7 +343,7 @@ import { initCombat, openCombatArena } from './combat.js';
             typeLabel: 'Necklace (Accessory)',
             color: '#78c8ff',
             stats: { atk: 0, def: 6, mag: 9 },
-            desc: 'Sapphire pendant on a gold chain. Shields the wearer from spells.',
+            desc: 'Sapphire pendant on a gold chain.',
             grid: [
                 '....KK....KK....',
                 '...KYYK..KYYK...',
@@ -421,8 +447,8 @@ import { initCombat, openCombatArena } from './combat.js';
         t.dataUrl = bakeSpriteUrl(t.grid, PAL, key);
     });
 
-    // Per-chat AI-created custom items (rebuilt on loadInventory)
     let customItems = {};
+    let baseStats = { ...DEFAULT_BASE_STATS };
 
     const EQUIP_KEYS = ['weapon1', 'weapon2', 'armor', 'acc1', 'acc2'];
     const EQUIP_TYPE = {
@@ -467,6 +493,7 @@ import { initCombat, openCombatArena } from './combat.js';
 
     let lastActionResult = '';
     let selection = { area: 'bag', key: 0 };
+    let promptEditorOpen = false;
     let toastTimer = null;
     let globalToastTimer = null;
     let eventsBound = false;
@@ -509,23 +536,31 @@ import { initCombat, openCombatArena } from './combat.js';
             .slice(0, 32);
 
         if (!base) base = 'custom_item';
-        // Never overwrite built-in template IDs
-        if (ITEM_TEMPLATES[base]) {
-            base = `${base}_custom`;
-        }
+        if (ITEM_TEMPLATES[base]) base = `${base}_custom`;
         return base;
     }
 
-    function clampStat(val) {
+    function clampStat(val, min = 0, max = 999) {
         const n = Math.floor(Number(val));
-        if (!Number.isFinite(n)) return 0;
-        return Math.max(0, Math.min(999, n));
+        if (!Number.isFinite(n)) return min;
+        return Math.max(min, Math.min(max, n));
     }
 
     function sanitizeColor(raw) {
         if (typeof raw !== 'string') return '#78c8ff';
         const trimmed = raw.trim();
         return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed) ? trimmed : '#78c8ff';
+    }
+
+    function sanitizeBaseStats(raw) {
+        const src = raw && typeof raw === 'object' ? raw : {};
+        return {
+            str: clampStat(src.str ?? DEFAULT_BASE_STATS.str, 1, 999),
+            dex: clampStat(src.dex ?? DEFAULT_BASE_STATS.dex, 1, 999),
+            int: clampStat(src.int ?? DEFAULT_BASE_STATS.int, 1, 999),
+            cha: clampStat(src.cha ?? DEFAULT_BASE_STATS.cha, 1, 999),
+            hp: clampStat(src.hp ?? DEFAULT_BASE_STATS.hp, 1, 999999),
+        };
     }
 
     function buildCustomItem(raw) {
@@ -546,6 +581,11 @@ import { initCombat, openCombatArena } from './combat.js';
             atk: clampStat(raw.stats?.atk),
             def: clampStat(raw.stats?.def),
             mag: clampStat(raw.stats?.mag),
+            str: clampStat(raw.stats?.str),
+            dex: clampStat(raw.stats?.dex),
+            int: clampStat(raw.stats?.int),
+            cha: clampStat(raw.stats?.cha),
+            hp: clampStat(raw.stats?.hp, 0, 9999),
         };
         const desc = typeof raw.desc === 'string' && raw.desc.trim()
             ? raw.desc.trim().slice(0, 180)
@@ -565,16 +605,6 @@ import { initCombat, openCombatArena } from './combat.js';
 
         return {
             id,
-            def: {
-                name,
-                slotType,
-                typeLabel,
-                color,
-                stats,
-                desc,
-                icon: fallbackKey,
-                grid: usedCustomArt ? cleanGrid : null,
-            },
             runtime: {
                 name,
                 slotType,
@@ -617,13 +647,9 @@ import { initCombat, openCombatArena } from './combat.js';
             for (; i < text.length; i++) {
                 const ch = text[i];
                 if (inString) {
-                    if (escaped) {
-                        escaped = false;
-                    } else if (ch === '\\') {
-                        escaped = true;
-                    } else if (ch === '"') {
-                        inString = false;
-                    }
+                    if (escaped) escaped = false;
+                    else if (ch === '\\') escaped = true;
+                    else if (ch === '"') inString = false;
                 } else {
                     if (ch === '"') inString = true;
                     else if (ch === '{') depth++;
@@ -666,6 +692,26 @@ import { initCombat, openCombatArena } from './combat.js';
         return Boolean(ctx && ctx.chatMetadata && (ctx.chatId || ctx.groupId));
     }
 
+    function getPromptTemplate() {
+        const ctx = getCtx();
+        const saved = ctx?.extensionSettings?.[EXT_KEY]?.promptTemplate;
+        return typeof saved === 'string' ? saved : DEFAULT_PROMPT_TEMPLATE;
+    }
+
+    function savePromptTemplate(newTemplate) {
+        const ctx = getCtx();
+        if (!ctx?.extensionSettings) return false;
+        if (!ctx.extensionSettings[EXT_KEY]) {
+            ctx.extensionSettings[EXT_KEY] = {};
+        }
+        ctx.extensionSettings[EXT_KEY].promptTemplate = newTemplate;
+        if (typeof ctx.saveSettingsDebounced === 'function') {
+            ctx.saveSettingsDebounced();
+        }
+        syncInventoryPrompt();
+        return true;
+    }
+
     function sanitizeEntry(entry) {
         if (!entry || typeof entry !== 'object') return null;
         const validId = resolveItemId(entry.id);
@@ -676,6 +722,7 @@ import { initCombat, openCombatArena } from './combat.js';
 
     function resetStateToDefaults() {
         customItems = {};
+        baseStats = { ...DEFAULT_BASE_STATS };
         EQUIP_KEYS.forEach((k) => {
             equipped[k] = null;
         });
@@ -687,28 +734,50 @@ import { initCombat, openCombatArena } from './combat.js';
     }
 
     function getTotals() {
-        let atk = 5, def = 2, mag = 0;
+        let gearAtk = 0, gearDef = 0, gearMag = 0;
+        let gearStr = 0, gearDex = 0, gearInt = 0, gearCha = 0, gearHp = 0;
+
         EQUIP_KEYS.forEach((k) => {
             const entry = equipped[k];
             if (!entry) return;
-            const tmpl = getItemTemplate(entry.id);
-            if (!tmpl) return;
-            atk += tmpl.stats.atk;
-            def += tmpl.stats.def;
-            mag += tmpl.stats.mag;
+            const s = getItemTemplate(entry.id)?.stats;
+            if (!s) return;
+            gearAtk += s.atk || 0;
+            gearDef += s.def || 0;
+            gearMag += s.mag || 0;
+            gearStr += s.str || 0;
+            gearDex += s.dex || 0;
+            gearInt += s.int || 0;
+            gearCha += s.cha || 0;
+            gearHp += s.hp || 0;
         });
-        return { atk, def, mag };
+
+        const str = baseStats.str + gearStr;
+        const dex = baseStats.dex + gearDex;
+        const int = baseStats.int + gearInt;
+        const cha = baseStats.cha + gearCha;
+        const maxHp = Math.max(1, baseStats.hp + gearHp);
+
+        const physMult = Math.max(0.2, 1 + 0.02 * (str - 10));
+        const magMult = Math.max(0.2, 1 + 0.02 * (int - 10));
+        const atkSpeed = Number(Math.min(4.0, Math.max(0.2, 1.0 * (1 + 0.02 * (dex - 10)))).toFixed(2));
+
+        const physAtk = Math.round((5 + gearAtk) * physMult);
+        const magAtk = Math.round(gearMag * magMult);
+        const atk = physAtk + magAtk;
+        const def = 2 + gearDef;
+
+        return { str, dex, int, cha, maxHp, physAtk, magAtk, atk, def, atkSpeed };
     }
 
-    function buildInventoryPrompt() {
+    function buildInventoryBlock() {
         const slotLine = (key, label) => {
             const entry = equipped[key];
             const tmpl = entry ? getItemTemplate(entry.id) : null;
             return `${label}: ${tmpl ? tmpl.name : 'None'}`;
         };
 
-        const { atk, def, mag } = getTotals();
-
+        const t = getTotals();
         const usedSlots = bag.filter(Boolean).length;
         const bagItems = bag
             .filter(Boolean)
@@ -717,14 +786,6 @@ import { initCombat, openCombatArena } from './combat.js';
                 return item.qty > 1 ? `${name} x${item.qty}` : name;
             });
 
-        const builtInIds = Object.entries(ITEM_TEMPLATES)
-            .map(([id, t]) => `${id} (${t.name})`)
-            .join(', ');
-
-        const customIds = Object.entries(customItems)
-            .map(([id, t]) => `${id} (${t.name})`)
-            .join(', ');
-
         const lines = [
             '[INVENTORY]',
             slotLine('weapon1', 'Weapon 1'),
@@ -732,31 +793,28 @@ import { initCombat, openCombatArena } from './combat.js';
             slotLine('armor', 'Armor'),
             slotLine('acc1', 'Accessory 1'),
             slotLine('acc2', 'Accessory 2'),
-            `Stats: ATK ${atk}, DEF ${def}, MAG ${mag}`,
+            `Stats: STR ${t.str}, DEX ${t.dex}, INT ${t.int}, CHA ${t.cha}, HP ${t.maxHp}`,
+            `Combat: ATK ${t.atk} (Phys ${t.physAtk} + Mag ${t.magAtk}) | Atk/s ${t.atkSpeed.toFixed(2)} | DEF ${t.def}`,
             `Bag (${usedSlots}/${BAG_SIZE} slots): ${bagItems.length ? bagItems.join(', ') : 'Empty'}`,
         ];
 
         if (lastActionResult) {
             lines.push(`Last Action Result: ${lastActionResult}`);
         }
-
-        lines.push(
-            '',
-            '[INVENTORY COMMANDS]',
-            'Always trust [INVENTORY] above over older chat history.',
-            'Output tags ONLY at the very end of your reply when items actually change:',
-            '- Add existing item: [ADD_ITEM: item_id, qty]',
-            '- Remove existing item: [REMOVE_ITEM: item_id, qty]',
-            '- Create brand-new item and add to bag:',
-            '  [CREATE_ITEM: {"id":"frost_dagger","name":"Frost Dagger","slotType":"weapon","color":"#78c8ff","stats":{"atk":12,"def":0,"mag":6},"desc":"Blade of glacier ice.","icon":"sword","qty":1,"grid":["...16 strings of 16 chars..."]}]',
-            'CREATE_ITEM rules:',
-            '- slotType: weapon | armor | acc | consumable | misc (stats 0..999).',
-            '- icon (fallback if grid is omitted/invalid): sword, axe, staff, ironArmor, crimsonArmor, ring, amulet, artifact, hpPotion, coins.',
-            '- grid (optional): 16 strings of 16 chars using .=empty, K=black outline, f=dark violet, S=dark gray, L=silver, W=white, g=dark gold, G=gold, Y=yellow, b=dark brown, B=brown, t=tan, r=dark red, R=red, p=pink, u=dark blue, U=blue, c=cyan, v=dark green, V=green, e=lime, a=pale cyan, A=ice white.',
-            `Valid item_id values: ${builtInIds}${customIds ? `, ${customIds}` : ''}.`
-        );
-
         return lines.join('\n');
+    }
+
+    function buildItemIdList() {
+        const builtInIds = Object.entries(ITEM_TEMPLATES).map(([id, t]) => `${id} (${t.name})`);
+        const customIds = Object.entries(customItems).map(([id, t]) => `${id} (${t.name})`);
+        return [...builtInIds, ...customIds].join(', ');
+    }
+
+    function buildInventoryPrompt() {
+        const template = getPromptTemplate();
+        return template
+            .replaceAll('{{INVENTORY}}', buildInventoryBlock())
+            .replaceAll('{{ITEM_IDS}}', buildItemIdList());
     }
 
     function syncInventoryPrompt() {
@@ -799,7 +857,8 @@ import { initCombat, openCombatArena } from './combat.js';
         });
 
         ctx.chatMetadata[EXT_KEY] = {
-            version: 2,
+            version: 3,
+            baseStats: { ...baseStats },
             customItems: cleanCustom,
             equipped: cleanEquipped,
             bag: bag.map((item) => (item ? { id: item.id, qty: item.qty } : null)),
@@ -821,18 +880,16 @@ import { initCombat, openCombatArena } from './combat.js';
         const saved = hasActiveChat(ctx) ? ctx.chatMetadata[EXT_KEY] : null;
 
         if (saved && typeof saved === 'object') {
-            // 1. Rebuild custom items BEFORE restoring equipped & bag
+            baseStats = sanitizeBaseStats(saved.baseStats);
+
             customItems = {};
             if (saved.customItems && typeof saved.customItems === 'object') {
                 Object.entries(saved.customItems).forEach(([rawKey, rawDef]) => {
                     const built = buildCustomItem({ ...rawDef, id: rawKey });
-                    if (built) {
-                        customItems[built.id] = built.runtime;
-                    }
+                    if (built) customItems[built.id] = built.runtime;
                 });
             }
 
-            // 2. Restore equipped & bag
             EQUIP_KEYS.forEach((k) => {
                 equipped[k] = sanitizeEntry(saved.equipped?.[k]);
             });
@@ -871,9 +928,7 @@ import { initCombat, openCombatArena } from './combat.js';
 
     function addItemToBag(rawId, rawQty) {
         const id = resolveItemId(rawId);
-        if (!id) {
-            return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
-        }
+        if (!id) return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
 
         const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
         const name = getItemTemplate(id).name;
@@ -900,30 +955,21 @@ import { initCombat, openCombatArena } from './combat.js';
             added++;
         }
 
-        if (added === 0) {
-            return { ok: false, message: `FAILED: Bag is full, could not add ${name}.` };
-        }
-        if (added < qty) {
-            return { ok: false, message: `Added ${added}/${qty}x ${name} (bag filled up).` };
-        }
+        if (added === 0) return { ok: false, message: `FAILED: Bag is full, could not add ${name}.` };
+        if (added < qty) return { ok: false, message: `Added ${added}/${qty}x ${name} (bag filled up).` };
         return { ok: true, message: `Added ${added > 1 ? `${added}x ` : ''}${name}.` };
     }
 
     function removeItemFromBag(rawId, rawQty) {
         const id = resolveItemId(rawId);
-        if (!id) {
-            return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
-        }
+        if (!id) return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
 
         const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
         const name = getItemTemplate(id).name;
 
         const owned = bag.reduce((sum, item) => sum + (item && item.id === id ? item.qty : 0), 0);
         if (owned < qty) {
-            return {
-                ok: false,
-                message: `FAILED: Not enough ${name} in bag (have ${owned}, need ${qty}).`,
-            };
+            return { ok: false, message: `FAILED: Not enough ${name} in bag (have ${owned}, need ${qty}).` };
         }
 
         let remaining = qty;
@@ -936,11 +982,7 @@ import { initCombat, openCombatArena } from './combat.js';
             if (item.qty <= 0) bag[i] = null;
         }
 
-        const left = owned - qty;
-        return {
-            ok: true,
-            message: `Removed ${qty > 1 ? `${qty}x ` : ''}${name} (${left} left in bag).`,
-        };
+        return { ok: true, message: `Removed ${qty > 1 ? `${qty}x ` : ''}${name} (${owned - qty} left in bag).` };
     }
 
     function createAndAddCustomItem(rawJson) {
@@ -952,9 +994,7 @@ import { initCombat, openCombatArena } from './combat.js';
         }
 
         const built = buildCustomItem(parsed);
-        if (!built) {
-            return { ok: false, message: 'FAILED: Invalid custom item data.' };
-        }
+        if (!built) return { ok: false, message: 'FAILED: Invalid custom item data.' };
 
         const qty = Math.max(1, Math.min(999, Math.floor(Number(parsed.qty) || 1)));
         const hadPrev = Object.prototype.hasOwnProperty.call(customItems, built.id);
@@ -963,7 +1003,6 @@ import { initCombat, openCombatArena } from './combat.js';
         customItems[built.id] = built.runtime;
         const addResult = addItemToBag(built.id, qty);
 
-        // If bag was full and it was brand new, don't leave unused custom data behind
         if (!addResult.ok && !hadPrev && addResult.message.includes('Bag is full')) {
             delete customItems[built.id];
             return { ok: false, message: `FAILED: Bag is full, could not create ${built.runtime.name}.` };
@@ -989,9 +1028,7 @@ import { initCombat, openCombatArena } from './combat.js';
         const msg = ctx.chat[idx];
         if (!msg || msg.is_user || msg.is_system || typeof msg.mes !== 'string') return;
 
-        if (!msg.extra || typeof msg.extra !== 'object') {
-            msg.extra = {};
-        }
+        if (!msg.extra || typeof msg.extra !== 'object') msg.extra = {};
         if (msg.extra[EXT_KEY]?.processed) return;
 
         const createTags = extractCreateItemTags(msg.mes);
@@ -1011,7 +1048,6 @@ import { initCombat, openCombatArena } from './combat.js';
         const results = [];
         let hasFailure = false;
 
-        // 1. Atomic check: verify every REMOVE_ITEM can be paid BEFORE mutating anything
         const needed = {};
         for (const { rawId, rawQty } of removes) {
             const id = resolveItemId(rawId);
@@ -1032,7 +1068,6 @@ import { initCombat, openCombatArena } from './combat.js';
             }
         }
 
-        // 2. Execute all-or-nothing
         if (hasFailure) {
             if (adds.length > 0 || createTags.length > 0) {
                 results.push('Trade cancelled — no items were added or removed.');
@@ -1066,7 +1101,6 @@ import { initCombat, openCombatArena } from './combat.js';
             ctx.saveChatDebounced();
         }
         if (overlayEl) renderAll();
-
         showGlobalToast(lastActionResult, hasFailure);
     }
 
@@ -1085,16 +1119,12 @@ import { initCombat, openCombatArena } from './combat.js';
     function saveCloudPos(left, top) {
         const ctx = getCtx();
         if (!ctx?.extensionSettings) return;
-        if (!ctx.extensionSettings[EXT_KEY]) {
-            ctx.extensionSettings[EXT_KEY] = {};
-        }
+        if (!ctx.extensionSettings[EXT_KEY]) ctx.extensionSettings[EXT_KEY] = {};
         ctx.extensionSettings[EXT_KEY].cloudPos = {
             left: Math.round(left),
             top: Math.round(top),
         };
-        if (typeof ctx.saveSettingsDebounced === 'function') {
-            ctx.saveSettingsDebounced();
-        }
+        if (typeof ctx.saveSettingsDebounced === 'function') ctx.saveSettingsDebounced();
     }
 
     function applySavedCloudPos() {
@@ -1114,9 +1144,7 @@ import { initCombat, openCombatArena } from './combat.js';
         if (!ctx?.eventSource || !ctx?.event_types) return;
 
         if (ctx.event_types.CHAT_CHANGED) {
-            ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => {
-                loadInventory();
-            });
+            ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => loadInventory());
         }
         if (ctx.event_types.APP_READY) {
             ctx.eventSource.on(ctx.event_types.APP_READY, () => {
@@ -1125,14 +1153,10 @@ import { initCombat, openCombatArena } from './combat.js';
             });
         }
         if (ctx.event_types.GENERATION_STARTED) {
-            ctx.eventSource.on(ctx.event_types.GENERATION_STARTED, () => {
-                syncInventoryPrompt();
-            });
+            ctx.eventSource.on(ctx.event_types.GENERATION_STARTED, () => syncInventoryPrompt());
         }
         if (ctx.event_types.MESSAGE_RECEIVED) {
-            ctx.eventSource.on(ctx.event_types.MESSAGE_RECEIVED, (messageIndex) => {
-                processMessageTags(messageIndex);
-            });
+            ctx.eventSource.on(ctx.event_types.MESSAGE_RECEIVED, (idx) => processMessageTags(idx));
         }
         eventsBound = true;
     }
@@ -1142,8 +1166,13 @@ import { initCombat, openCombatArena } from './combat.js';
     function formatStats(s) {
         const parts = [];
         if (s.atk) parts.push(`+${s.atk} ATK`);
-        if (s.def) parts.push(`+${s.def} DEF`);
         if (s.mag) parts.push(`+${s.mag} MAG`);
+        if (s.def) parts.push(`+${s.def} DEF`);
+        if (s.str) parts.push(`+${s.str} STR`);
+        if (s.dex) parts.push(`+${s.dex} DEX`);
+        if (s.int) parts.push(`+${s.int} INT`);
+        if (s.cha) parts.push(`+${s.cha} CHA`);
+        if (s.hp) parts.push(`+${s.hp} HP`);
         return parts.length ? parts.join('  •  ') : 'No combat stats';
     }
 
@@ -1154,6 +1183,16 @@ import { initCombat, openCombatArena } from './combat.js';
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
             ui.toast.className = 'st-inv-toast';
+        }, 2200);
+    }
+
+    function showPromptToast(msg, isWarn = false) {
+        if (!ui.promptToast) return;
+        ui.promptToast.textContent = msg;
+        ui.promptToast.className = 'st-inv-toast show' + (isWarn ? ' warn' : '');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            ui.promptToast.className = 'st-inv-toast';
         }, 2200);
     }
 
@@ -1235,10 +1274,28 @@ import { initCombat, openCombatArena } from './combat.js';
     }
 
     function updateTotals() {
-        const { atk, def, mag } = getTotals();
-        ui.totAtk.textContent = atk;
-        ui.totDef.textContent = def;
-        ui.totMag.textContent = mag;
+        const t = getTotals();
+
+        // Sync editable base-stat inputs (only if user isn't actively typing in them)
+        const statMap = {
+            str: ui.statStr,
+            dex: ui.statDex,
+            int: ui.statInt,
+            cha: ui.statCha,
+            hp: ui.statHp,
+        };
+        Object.entries(statMap).forEach(([k, el]) => {
+            if (el && document.activeElement !== el) {
+                el.value = baseStats[k];
+            }
+        });
+
+        ui.totAtk.textContent = `${t.atk}`;
+        ui.totPhys.textContent = `${t.physAtk}`;
+        ui.totMag.textContent = `${t.magAtk}`;
+        ui.totAspd.textContent = t.atkSpeed.toFixed(2);
+        ui.totDef.textContent = `${t.def}`;
+        ui.totHp.textContent = `${t.maxHp}`;
     }
 
     function updateSlotVisual(slotRef, entry, ghostUrl, labelPrefix, isActive, isCompatible) {
@@ -1247,9 +1304,7 @@ import { initCombat, openCombatArena } from './combat.js';
 
         const tmpl = entry ? getItemTemplate(entry.id) : null;
         if (entry && tmpl) {
-            if (img.getAttribute('src') !== tmpl.dataUrl) {
-                img.src = tmpl.dataUrl;
-            }
+            if (img.getAttribute('src') !== tmpl.dataUrl) img.src = tmpl.dataUrl;
             img.style.display = 'block';
             img.alt = tmpl.name;
             btn.setAttribute('aria-label', `${labelPrefix}: ${tmpl.name}${entry.qty > 1 ? ` (x${entry.qty})` : ''}`);
@@ -1260,9 +1315,7 @@ import { initCombat, openCombatArena } from './combat.js';
                 qty.style.display = 'none';
             }
         } else if (ghostUrl) {
-            if (img.getAttribute('src') !== ghostUrl) {
-                img.src = ghostUrl;
-            }
+            if (img.getAttribute('src') !== ghostUrl) img.src = ghostUrl;
             img.style.display = 'block';
             img.alt = '';
             qty.style.display = 'none';
@@ -1298,9 +1351,7 @@ import { initCombat, openCombatArena } from './combat.js';
             return;
         }
 
-        if (ui.zoom.getAttribute('src') !== tmpl.dataUrl) {
-            ui.zoom.src = tmpl.dataUrl;
-        }
+        if (ui.zoom.getAttribute('src') !== tmpl.dataUrl) ui.zoom.src = tmpl.dataUrl;
         ui.zoom.style.visibility = 'visible';
         ui.zoom.alt = tmpl.name;
         ui.name.textContent = tmpl.name;
@@ -1346,6 +1397,23 @@ import { initCombat, openCombatArena } from './combat.js';
         }
     }
 
+    function renderPromptEditor() {
+        if (!ui.promptText) return;
+        if (document.activeElement !== ui.promptText) {
+            ui.promptText.value = getPromptTemplate();
+        }
+        ui.promptPreview.textContent = buildInventoryPrompt();
+    }
+
+    function setPromptEditorVisible(open) {
+        promptEditorOpen = open;
+        ui.body.style.display = open ? 'none' : 'grid';
+        ui.promptPane.style.display = open ? 'flex' : 'none';
+        ui.editPromptBtn.classList.toggle('active', open);
+        ui.title.textContent = open ? 'Hidden AI Prompt Editor' : 'Equipment & Inventory';
+        if (open) renderPromptEditor();
+    }
+
     function renderAll() {
         let selectedSlotType = null;
         if (selection.area === 'bag' && bag[selection.key]) {
@@ -1377,6 +1445,7 @@ import { initCombat, openCombatArena } from './combat.js';
 
         updateTotals();
         renderInspector();
+        if (promptEditorOpen) renderPromptEditor();
     }
 
     function makeSlotButton() {
@@ -1406,11 +1475,15 @@ import { initCombat, openCombatArena } from './combat.js';
         overlayEl.innerHTML = `
             <div class="st-inv-panel" role="dialog" aria-modal="true" aria-label="Inventory">
                 <div class="st-inv-header">
-                    <span class="st-inv-title">Equipment &amp; Inventory</span>
-                    <button type="button" class="st-inv-close" id="st-inv-close" aria-label="Close inventory">&times;</button>
+                    <span class="st-inv-title" id="st-inv-title">Equipment &amp; Inventory</span>
+                    <div class="st-inv-header-actions">
+                        <button type="button" class="st-inv-close" id="st-inv-edit-prompt" title="Edit Hidden Prompt" aria-label="Edit Hidden Prompt">&#9998;</button>
+                        <button type="button" class="st-inv-close" id="st-inv-open-arena" title="Open Combat Arena" aria-label="Open Combat Arena">&#9876;</button>
+                        <button type="button" class="st-inv-close" id="st-inv-close" aria-label="Close inventory">&times;</button>
+                    </div>
                 </div>
 
-                <div class="st-inv-body">
+                <div class="st-inv-body" id="st-inv-body">
                     <div class="st-inv-left">
                         <div class="st-inv-equip-box">
                             <div class="st-inv-section-title">Equipment Slots</div>
@@ -1428,16 +1501,26 @@ import { initCombat, openCombatArena } from './combat.js';
                                     <div class="st-inv-group-slots" id="st-inv-g-acc"></div>
                                 </div>
                             </div>
+
+                            <div class="st-inv-core-stats">
+                                <label class="st-inv-sfield"><span>STR</span><input type="number" id="st-inv-base-str" min="1" max="999" value="10" /></label>
+                                <label class="st-inv-sfield"><span>DEX</span><input type="number" id="st-inv-base-dex" min="1" max="999" value="10" /></label>
+                                <label class="st-inv-sfield"><span>INT</span><input type="number" id="st-inv-base-int" min="1" max="999" value="10" /></label>
+                                <label class="st-inv-sfield"><span>CHA</span><input type="number" id="st-inv-base-cha" min="1" max="999" value="10" /></label>
+                                <label class="st-inv-sfield"><span>HP</span><input type="number" id="st-inv-base-hp" min="1" max="999999" value="200" /></label>
+                            </div>
+
                             <div class="st-inv-stats">
-                                <span class="st-inv-atk">ATK: <span id="st-inv-tot-atk">5</span></span>
+                                <span class="st-inv-atk">ATK: <span id="st-inv-tot-atk">5</span> <small>(<span id="st-inv-tot-phys">5</span>P+<span id="st-inv-tot-mag">0</span>M)</small></span>
+                                <span class="st-inv-aspd">Atk/s: <span id="st-inv-tot-aspd">1.00</span></span>
                                 <span class="st-inv-def">DEF: <span id="st-inv-tot-def">2</span></span>
-                                <span class="st-inv-mag">MAG: <span id="st-inv-tot-mag">0</span></span>
+                                <span class="st-inv-hp">HP: <span id="st-inv-tot-hp">200</span></span>
                             </div>
                         </div>
 
                         <div class="st-inv-section-title">Inventory Bag</div>
                         <div class="st-inv-bag-grid" id="st-inv-bag-grid"></div>
-                        <div class="st-inv-hint">Saved per chat &bull; Synced to AI prompt &bull; Supports AI-created pixel art items.</div>
+                        <div class="st-inv-hint">STR=Phys &bull; INT=Mag &bull; DEX=Atk/s &bull; CHA=RP/Shop &bull; Saved per chat.</div>
                     </div>
 
                     <div class="st-inv-inspector">
@@ -1458,16 +1541,44 @@ import { initCombat, openCombatArena } from './combat.js';
                         <div id="st-inv-toast" class="st-inv-toast" role="status" aria-live="polite"></div>
                     </div>
                 </div>
+
+                <div class="st-inv-prompt-pane" id="st-inv-prompt-pane" style="display:none;">
+                    <div class="st-inv-prompt-note">
+                        This hidden prompt is injected before every AI reply (invisible in chat).
+                        Placeholders: <code>{{INVENTORY}}</code> (live gear, stats &amp; bag) and <code>{{ITEM_IDS}}</code> (valid item IDs).
+                    </div>
+                    <textarea id="st-inv-prompt-text" class="st-inv-prompt-text" rows="10" spellcheck="false"></textarea>
+                    <div class="st-inv-prompt-btns">
+                        <button type="button" id="st-inv-prompt-save" class="st-inv-btn">Save Prompt</button>
+                        <button type="button" id="st-inv-prompt-reset" class="st-inv-btn alt">Reset Default</button>
+                        <button type="button" id="st-inv-prompt-back" class="st-inv-btn unequip">Back to Bag</button>
+                    </div>
+                    <div id="st-inv-prompt-toast" class="st-inv-toast" role="status" aria-live="polite"></div>
+                    <div class="st-inv-section-title" style="margin-top:8px;">Live Preview (Sent to AI)</div>
+                    <pre id="st-inv-prompt-preview" class="st-inv-prompt-preview"></pre>
+                </div>
             </div>
         `;
 
         document.body.appendChild(overlayEl);
 
         ui = {
+            title: document.getElementById('st-inv-title'),
+            body: document.getElementById('st-inv-body'),
+            editPromptBtn: document.getElementById('st-inv-edit-prompt'),
+            openArenaBtn: document.getElementById('st-inv-open-arena'),
             close: document.getElementById('st-inv-close'),
+            statStr: document.getElementById('st-inv-base-str'),
+            statDex: document.getElementById('st-inv-base-dex'),
+            statInt: document.getElementById('st-inv-base-int'),
+            statCha: document.getElementById('st-inv-base-cha'),
+            statHp: document.getElementById('st-inv-base-hp'),
             totAtk: document.getElementById('st-inv-tot-atk'),
-            totDef: document.getElementById('st-inv-tot-def'),
+            totPhys: document.getElementById('st-inv-tot-phys'),
             totMag: document.getElementById('st-inv-tot-mag'),
+            totAspd: document.getElementById('st-inv-tot-aspd'),
+            totDef: document.getElementById('st-inv-tot-def'),
+            totHp: document.getElementById('st-inv-tot-hp'),
             zoom: document.getElementById('st-inv-zoom'),
             name: document.getElementById('st-inv-name'),
             type: document.getElementById('st-inv-type'),
@@ -1476,7 +1587,54 @@ import { initCombat, openCombatArena } from './combat.js';
             actionBtn: document.getElementById('st-inv-action'),
             altBtn: document.getElementById('st-inv-alt'),
             toast: document.getElementById('st-inv-toast'),
+            promptPane: document.getElementById('st-inv-prompt-pane'),
+            promptText: document.getElementById('st-inv-prompt-text'),
+            promptSave: document.getElementById('st-inv-prompt-save'),
+            promptReset: document.getElementById('st-inv-prompt-reset'),
+            promptBack: document.getElementById('st-inv-prompt-back'),
+            promptToast: document.getElementById('st-inv-prompt-toast'),
+            promptPreview: document.getElementById('st-inv-prompt-preview'),
         };
+
+        // Wire editable base stats
+        [
+            ['str', ui.statStr, 1, 999],
+            ['dex', ui.statDex, 1, 999],
+            ['int', ui.statInt, 1, 999],
+            ['cha', ui.statCha, 1, 999],
+            ['hp', ui.statHp, 1, 999999],
+        ].forEach(([key, el, min, max]) => {
+            el.addEventListener('change', () => {
+                baseStats[key] = clampStat(el.value, min, max);
+                el.value = baseStats[key];
+                const saved = saveInventory();
+                updateTotals();
+                if (promptEditorOpen) renderPromptEditor();
+                showToast(`${key.toUpperCase()} set to ${baseStats[key]}${saved ? '' : ' (open a chat to save)'}`, !saved);
+            });
+        });
+
+        // Wire hidden prompt editor
+        ui.editPromptBtn.addEventListener('click', () => {
+            setPromptEditorVisible(!promptEditorOpen);
+        });
+        ui.promptBack.addEventListener('click', () => setPromptEditorVisible(false));
+        ui.promptSave.addEventListener('click', () => {
+            const ok = savePromptTemplate(ui.promptText.value);
+            renderPromptEditor();
+            showPromptToast(ok ? 'Prompt saved & synced!' : 'Could not access SillyTavern settings.', !ok);
+        });
+        ui.promptReset.addEventListener('click', () => {
+            ui.promptText.value = DEFAULT_PROMPT_TEMPLATE;
+            savePromptTemplate(DEFAULT_PROMPT_TEMPLATE);
+            renderPromptEditor();
+            showPromptToast('Prompt reset to default.');
+        });
+        ui.promptText.addEventListener('input', () => {
+            ui.promptPreview.textContent = ui.promptText.value
+                .replaceAll('{{INVENTORY}}', buildInventoryBlock())
+                .replaceAll('{{ITEM_IDS}}', buildItemIdList());
+        });
 
         const groupMap = {
             weapon1: document.getElementById('st-inv-g-weapons'),
@@ -1519,6 +1677,10 @@ import { initCombat, openCombatArena } from './combat.js';
             bagEls.push(slotRef);
         }
 
+        ui.openArenaBtn.addEventListener('click', () => {
+            toggleInventory(false);
+            openCombatArena();
+        });
         ui.close.addEventListener('click', () => toggleInventory(false));
         overlayEl.addEventListener('click', (e) => {
             if (e.target === overlayEl) toggleInventory(false);
@@ -1539,6 +1701,7 @@ import { initCombat, openCombatArena } from './combat.js';
         overlayEl.classList.toggle('open', shouldOpen);
         overlayEl.setAttribute('aria-hidden', String(!shouldOpen));
         if (shouldOpen) {
+            setPromptEditorVisible(false);
             loadInventory();
         }
     }
@@ -1587,9 +1750,7 @@ import { initCombat, openCombatArena } from './combat.js';
             const dx = e.clientX - startX;
             const dy = e.clientY - startY;
 
-            if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD) {
-                moved = true;
-            }
+            if (!moved && Math.hypot(dx, dy) > DRAG_THRESHOLD) moved = true;
 
             if (moved) {
                 const clamped = clampCloudPos(origLeft + dx, origTop + dy);
