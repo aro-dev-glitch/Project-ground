@@ -1635,17 +1635,12 @@ import { initCombat, openCombatArena } from './combat.js';
         addFloatingCloud();
         bindSillyTavernEvents();
         loadInventory();
+        initCombat({ getPlayerStats: getTotals });
     }
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
-        init(function init() {
-        createInventoryUI();
-        addFloatingCloud();
-        bindSillyTavernEvents();
-        loadInventory();
-        initCombat({ getPlayerStats: getTotals });
-        });
+        init();
     }
 })();
