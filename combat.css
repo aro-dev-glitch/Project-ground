@@ -1,0 +1,324 @@
+/* Scoped Combat Arena Modal Overlay */
+#st-combat-overlay,
+#st-combat-overlay * {
+    box-sizing: border-box;
+}
+
+#st-combat-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 16, 0.78);
+    backdrop-filter: blur(3px);
+    z-index: 10002;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    font-family: system-ui, -apple-system, sans-serif;
+    color: #eef2f7;
+}
+
+#st-combat-overlay.open {
+    display: flex;
+}
+
+#st-combat-overlay .stc-panel {
+    background: #121620;
+    border: 2px solid #2b3448;
+    border-radius: 14px;
+    padding: 14px;
+    max-width: 920px;
+    width: 100%;
+    max-height: 92vh;
+    overflow-y: auto;
+    box-shadow: 0 22px 55px rgba(0, 0, 0, 0.75);
+}
+
+#st-combat-overlay .stc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+#st-combat-overlay .stc-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: #93c5fd;
+}
+
+#st-combat-overlay .stc-close {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    padding: 0;
+    margin: 0;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    background: #1e293b;
+    color: #eef2f7;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+#st-combat-overlay .stc-close:hover {
+    background: #7f1d1d;
+    border-color: #ef4444;
+}
+
+#st-combat-overlay .stc-arena-wrap {
+    background: #171c27;
+    border: 1px solid #2b3448;
+    border-radius: 12px;
+    padding: 10px;
+}
+
+#st-combat-overlay .stc-canvas-box {
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    background-color: #121722;
+    background-image:
+        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        radial-gradient(circle at 50% 60%, #1e2636 0%, #101520 100%);
+    background-size: 40px 40px, 40px 40px, 100% 100%;
+}
+
+#st-combat-overlay canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+#st-combat-overlay .stc-stats-badge,
+#st-combat-overlay .stc-seed-badge {
+    position: absolute;
+    top: 8px;
+    background: rgba(0, 0, 0, 0.55);
+    font-family: ui-monospace, monospace;
+    font-size: 0.72rem;
+    padding: 3px 8px;
+    border-radius: 6px;
+    pointer-events: none;
+}
+
+#st-combat-overlay .stc-stats-badge { right: 10px; color: #93c5fd; }
+#st-combat-overlay .stc-seed-badge { left: 10px; color: #cbd5e1; }
+
+#st-combat-overlay .stc-hud {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
+    align-items: center;
+    margin-top: 10px;
+}
+
+#st-combat-overlay .stc-hud-side {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+#st-combat-overlay .stc-hud-name {
+    font-size: 0.85rem;
+    font-weight: 700;
+    display: flex;
+    justify-content: space-between;
+}
+
+#st-combat-overlay .stc-hud-name.right {
+    flex-direction: row-reverse;
+}
+
+#st-combat-overlay .stc-hp-wrap {
+    background: #0b0e14;
+    border-radius: 999px;
+    height: 15px;
+    overflow: hidden;
+    border: 1px solid #2b3448;
+}
+
+#st-combat-overlay .stc-hp-bar {
+    height: 100%;
+    width: 100%;
+}
+
+#st-combat-overlay .stc-hp-bar.a {
+    background: linear-gradient(90deg, #ef4444, #f97316);
+}
+
+#st-combat-overlay .stc-hp-bar.b {
+    background: linear-gradient(90deg, #06b6d4, #3b82f6);
+    margin-left: auto;
+}
+
+#st-combat-overlay .stc-vs-box {
+    font-size: 0.8rem;
+    font-weight: 800;
+    color: #94a3b8;
+    text-align: center;
+    min-width: 40px;
+}
+
+#st-combat-overlay .stc-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+#st-combat-overlay .stc-controls button {
+    flex: 1 1 105px;
+    min-height: 40px;
+    margin: 0;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #fff;
+    cursor: pointer;
+    background: #3b82f6;
+    touch-action: manipulation;
+}
+
+#st-combat-overlay .stc-controls button:hover:not(:disabled) { filter: brightness(1.1); }
+#st-combat-overlay .stc-controls button:disabled { opacity: 0.45; cursor: not-allowed; }
+#st-combat-overlay button.stc-skip { background: #16a34a; }
+#st-combat-overlay button.stc-replay { background: #7c3aed; }
+#st-combat-overlay button.stc-warn { background: #d97706; }
+#st-combat-overlay button.stc-sync { background: #0891b2; }
+#st-combat-overlay button.stc-secondary { background: #334155; }
+
+#st-combat-overlay .stc-speed-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    background: #171c27;
+    border: 1px solid #2b3448;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+    color: #9aa6be;
+}
+
+#st-combat-overlay .stc-speed-group select {
+    width: auto;
+    background: #0f1219;
+    color: #fff;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 4px 6px;
+    font-weight: 700;
+}
+
+#st-combat-overlay .stc-banner {
+    margin-top: 10px;
+    padding: 9px 12px;
+    background: #1f2738;
+    border-radius: 8px;
+    text-align: center;
+    font-weight: 700;
+    font-size: 0.86rem;
+    min-height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+#st-combat-overlay .stc-fighters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+#st-combat-overlay .stc-card {
+    background: #171c27;
+    border: 1px solid #2b3448;
+    border-radius: 10px;
+    padding: 10px;
+}
+
+#st-combat-overlay .stc-card h3 {
+    font-size: 0.9rem;
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+#st-combat-overlay .stc-dot {
+    width: 11px;
+    height: 11px;
+    background: #f97316;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+#st-combat-overlay .stc-sq {
+    width: 11px;
+    height: 11px;
+    background: #3b82f6;
+    border-radius: 2px;
+    display: inline-block;
+}
+
+#st-combat-overlay .stc-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+}
+
+#st-combat-overlay label {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.7rem;
+    color: #9aa6be;
+    gap: 3px;
+}
+
+#st-combat-overlay input,
+#st-combat-overlay select {
+    background: #0f1219;
+    border: 1px solid #30394f;
+    color: #eef2f7;
+    border-radius: 6px;
+    padding: 5px 7px;
+    font-size: 0.85rem;
+    width: 100%;
+    margin: 0;
+}
+
+#st-combat-overlay .stc-log {
+    margin-top: 10px;
+    background: #0b0e14;
+    border: 1px solid #2b3448;
+    border-radius: 10px;
+    padding: 10px;
+    max-height: 165px;
+    overflow-y: auto;
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+    line-height: 1.45;
+}
+
+#st-combat-overlay .stc-log:empty::before {
+    content: "Battle events will appear here.";
+    color: #64748b;
+}
+
+#st-combat-overlay .stc-log-crit { color: #fbbf24; font-weight: 700; }
+#st-combat-overlay .stc-log-win { color: #4ade80; font-weight: 700; }
+#st-combat-overlay .stc-log-bleed { color: #fb7185; font-weight: 700; }
+#st-combat-overlay .stc-log-block { color: #93c5fd; font-weight: 700; }
+#st-combat-overlay .stc-log-dodge { color: #67e8f9; font-weight: 700; }
+
+@media (max-width: 560px) {
+    #st-combat-overlay .stc-fighters { grid-template-columns: 1fr; }
+    #st-combat-overlay .stc-controls button { flex: 1 1 calc(50% - 8px); }
+    #st-combat-overlay .stc-speed-group { flex: 1 1 100%; justify-content: center; }
+    #st-combat-overlay .stc-hud-name { font-size: 0.75rem; }
+}
