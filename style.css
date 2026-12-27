@@ -61,6 +61,40 @@
     100% { transform: scale(1); }
 }
 
+/* Global Floating Toast (shows AI item updates even when bag is closed) */
+#st-inv-global-toast {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translate(-50%, -12px);
+    max-width: min(92vw, 480px);
+    padding: 8px 14px;
+    background: #102016;
+    border: 2px solid #34b355;
+    border-radius: 8px;
+    color: #8ef09c;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 12px;
+    font-weight: bold;
+    text-align: center;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 10001;
+}
+
+#st-inv-global-toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+#st-inv-global-toast.warn {
+    background: #2b1414;
+    border-color: #b8566a;
+    color: #ffb4a2;
+}
+
 /* Scoped Inventory Modal Overlay */
 #st-inv-overlay,
 #st-inv-overlay * {

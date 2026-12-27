@@ -1,6 +1,7 @@
 (() => {
     const EXT_KEY = 'cloud_rpg_inventory';
     const BAG_SIZE = 12;
+    const TAG_REGEX = /\[(ADD_ITEM|REMOVE_ITEM):\s*([a-zA-Z0-9_]+)(?:\s*,\s*(\d+))?\]/gi;
 
     const PAL = {
         K: '#16141c', f: '#2c263d',
@@ -377,7 +378,7 @@
     const EQUIP_LABEL = {
         weapon1: 'Weapon 1',
         weapon2: 'Weapon 2',
-        armor: 'Chest Armor',
+        armor: 'Armor',
         acc1: 'Accessory 1',
         acc2: 'Accessory 2',
     };
@@ -407,17 +408,20 @@
 
     const bag = new Array(BAG_SIZE).fill(null);
 
+    let lastActionResult = '';
     let selection = { area: 'bag', key: 0 };
     let toastTimer = null;
+    let globalToastTimer = null;
     let eventsBound = false;
 
     let overlayEl = null;
     let cloudEl = null;
+    let globalToastEl = null;
     const equipEls = {};
     const bagEls = [];
     let ui = {};
 
-    // ---------- SillyTavern Persistence Helpers ----------
+    // ---------- SillyTavern Helpers & Persistence ----------
 
     function getCtx() {
         return window.SillyTavern?.getContext?.() || null;
@@ -427,11 +431,24 @@
         return Boolean(ctx && ctx.chatMetadata && (ctx.chatId || ctx.groupId));
     }
 
+    function resolveItemId(rawId) {
+        if (!rawId) return null;
+        if (ITEM_TEMPLATES[rawId]) return rawId;
+        const lower = String(rawId).toLowerCase();
+        return Object.keys(ITEM_TEMPLATES).find((k) => k.toLowerCase() === lower) || null;
+    }
+
+    function isStackable(id) {
+        const type = ITEM_TEMPLATES[id]?.slotType;
+        return type === 'consumable' || type === 'misc';
+    }
+
     function sanitizeEntry(entry) {
         if (!entry || typeof entry !== 'object') return null;
-        if (!ITEM_TEMPLATES[entry.id]) return null;
+        const validId = resolveItemId(entry.id);
+        if (!validId) return null;
         const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
-        return { id: entry.id, qty };
+        return { id: validId, qty };
     }
 
     function resetStateToDefaults() {
@@ -442,11 +459,91 @@
             const def = DEFAULT_BAG[i];
             bag[i] = def ? { id: def.id, qty: def.qty } : null;
         }
+        lastActionResult = '';
+    }
+
+    function getTotals() {
+        let atk = 5, def = 2, mag = 0;
+        EQUIP_KEYS.forEach((k) => {
+            const entry = equipped[k];
+            if (!entry) return;
+            const s = ITEM_TEMPLATES[entry.id].stats;
+            atk += s.atk;
+            def += s.def;
+            mag += s.mag;
+        });
+        return { atk, def, mag };
+    }
+
+    function buildInventoryPrompt() {
+        const slotLine = (key, label) => {
+            const entry = equipped[key];
+            const val = entry ? ITEM_TEMPLATES[entry.id].name : 'None';
+            return `${label}: ${val}`;
+        };
+
+        const { atk, def, mag } = getTotals();
+
+        const usedSlots = bag.filter(Boolean).length;
+        const bagItems = bag
+            .filter(Boolean)
+            .map((item) => {
+                const name = ITEM_TEMPLATES[item.id].name;
+                return item.qty > 1 ? `${name} x${item.qty}` : name;
+            });
+
+        const validIds = Object.entries(ITEM_TEMPLATES)
+            .map(([id, t]) => `${id} (${t.name})`)
+            .join(', ');
+
+        const lines = [
+            '[INVENTORY]',
+            slotLine('weapon1', 'Weapon 1'),
+            slotLine('weapon2', 'Weapon 2'),
+            slotLine('armor', 'Armor'),
+            slotLine('acc1', 'Accessory 1'),
+            slotLine('acc2', 'Accessory 2'),
+            `Stats: ATK ${atk}, DEF ${def}, MAG ${mag}`,
+            `Bag (${usedSlots}/${BAG_SIZE} slots): ${bagItems.length ? bagItems.join(', ') : 'Empty'}`,
+        ];
+
+        if (lastActionResult) {
+            lines.push(`Last Action Result: ${lastActionResult}`);
+        }
+
+        lines.push(
+            '',
+            '[INVENTORY COMMANDS]',
+            'Always trust [INVENTORY] above over older chat history.',
+            'When the player gains, loses, or uses an item in the story, include a tag at the very end of your reply:',
+            '- Add: [ADD_ITEM: item_id, qty]',
+            '- Remove: [REMOVE_ITEM: item_id, qty]',
+            `Valid item_id values: ${validIds}.`,
+            'Use only exact item_id values. Do not output tags unless items actually changed.'
+        );
+
+        return lines.join('\n');
+    }
+
+    function syncInventoryPrompt() {
+        const ctx = getCtx();
+        if (typeof ctx?.setExtensionPrompt !== 'function') return;
+
+        if (!hasActiveChat(ctx)) {
+            ctx.setExtensionPrompt(EXT_KEY, '', 1, 0, false, 0);
+            return;
+        }
+
+        // position 1 = IN_CHAT (hidden in prompt, invisible in chat), depth 0, role 0 = SYSTEM
+        ctx.setExtensionPrompt(EXT_KEY, buildInventoryPrompt(), 1, 0, false, 0);
     }
 
     function saveInventory() {
         const ctx = getCtx();
-        if (!hasActiveChat(ctx)) return false;
+        if (!hasActiveChat(ctx)) {
+            syncInventoryPrompt();
+            return false;
+        }
 
         const cleanEquipped = {};
         EQUIP_KEYS.forEach((k) => {
@@ -457,6 +554,7 @@
             version: 1,
             equipped: cleanEquipped,
             bag: bag.map((item) => (item ? { id: item.id, qty: item.qty } : null)),
+            lastResult: lastActionResult,
         };
 
         if (typeof ctx.saveMetadataDebounced === 'function') {
@@ -464,6 +562,8 @@
         } else if (typeof ctx.saveMetadata === 'function') {
             ctx.saveMetadata();
         }
+
+        syncInventoryPrompt();
         return true;
     }
 
@@ -478,6 +578,7 @@
             for (let i = 0; i < BAG_SIZE; i++) {
                 bag[i] = sanitizeEntry(saved.bag?.[i]);
             }
+            lastActionResult = typeof saved.lastResult === 'string' ? saved.lastResult : '';
         } else {
             resetStateToDefaults();
         }
@@ -486,7 +587,147 @@
             selection = { area: 'bag', key: 0 };
         }
         if (overlayEl) renderAll();
+        syncInventoryPrompt();
     }
+
+    // ---------- AI Tag Execution & Validation ----------
+
+    function showGlobalToast(msg, isWarn = false) {
+        if (!globalToastEl) {
+            globalToastEl = document.createElement('div');
+            globalToastEl.id = 'st-inv-global-toast';
+            globalToastEl.setAttribute('role', 'status');
+            globalToastEl.setAttribute('aria-live', 'polite');
+            document.body.appendChild(globalToastEl);
+        }
+        globalToastEl.textContent = msg;
+        globalToastEl.className = 'show' + (isWarn ? ' warn' : '');
+        clearTimeout(globalToastTimer);
+        globalToastTimer = setTimeout(() => {
+            globalToastEl.className = '';
+        }, 3200);
+    }
+
+    function addItemToBag(rawId, rawQty) {
+        const id = resolveItemId(rawId);
+        if (!id) {
+            return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
+        }
+
+        const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
+        const name = ITEM_TEMPLATES[id].name;
+
+        if (isStackable(id)) {
+            const existingIdx = bag.findIndex((b) => b && b.id === id);
+            if (existingIdx !== -1) {
+                bag[existingIdx].qty += qty;
+                return { ok: true, message: `Added ${qty}x ${name} (${bag[existingIdx].qty} total).` };
+            }
+            const emptyIdx = bag.findIndex((b) => b === null);
+            if (emptyIdx === -1) {
+                return { ok: false, message: `FAILED: Bag is full, could not add ${qty}x ${name}.` };
+            }
+            bag[emptyIdx] = { id, qty };
+            return { ok: true, message: `Added ${qty}x ${name}.` };
+        }
+
+        // Non-stackable gear takes 1 slot per item
+        let added = 0;
+        for (let i = 0; i < qty; i++) {
+            const emptyIdx = bag.findIndex((b) => b === null);
+            if (emptyIdx === -1) break;
+            bag[emptyIdx] = { id, qty: 1 };
+            added++;
+        }
+
+        if (added === 0) {
+            return { ok: false, message: `FAILED: Bag is full, could not add ${name}.` };
+        }
+        if (added < qty) {
+            return { ok: false, message: `Added ${added}/${qty}x ${name} (bag filled up).` };
+        }
+        return { ok: true, message: `Added ${added > 1 ? `${added}x ` : ''}${name}.` };
+    }
+
+    function removeItemFromBag(rawId, rawQty) {
+        const id = resolveItemId(rawId);
+        if (!id) {
+            return { ok: false, message: `FAILED: Unknown item "${rawId}".` };
+        }
+
+        const qty = Math.max(1, Math.floor(Number(rawQty) || 1));
+        const name = ITEM_TEMPLATES[id].name;
+
+        const owned = bag.reduce((sum, item) => sum + (item && item.id === id ? item.qty : 0), 0);
+        if (owned < qty) {
+            return {
+                ok: false,
+                message: `FAILED: Not enough ${name} in bag (have ${owned}, need ${qty}).`,
+            };
+        }
+
+        let remaining = qty;
+        for (let i = 0; i < bag.length && remaining > 0; i++) {
+            const item = bag[i];
+            if (!item || item.id !== id) continue;
+            const take = Math.min(item.qty, remaining);
+            item.qty -= take;
+            remaining -= take;
+            if (item.qty <= 0) bag[i] = null;
+        }
+
+        const left = owned - qty;
+        return {
+            ok: true,
+            message: `Removed ${qty > 1 ? `${qty}x ` : ''}${name} (${left} left in bag).`,
+        };
+    }
+
+    function processMessageTags(messageIndex) {
+        const ctx = getCtx();
+        if (!hasActiveChat(ctx) || !Array.isArray(ctx.chat)) return;
+
+        const idx = typeof messageIndex === 'number' ? messageIndex : ctx.chat.length - 1;
+        const msg = ctx.chat[idx];
+        if (!msg || msg.is_user || msg.is_system || typeof msg.mes !== 'string') return;
+
+        if (!msg.extra || typeof msg.extra !== 'object') {
+            msg.extra = {};
+        }
+        if (msg.extra[EXT_KEY]?.processed) return;
+
+        const matches = [...msg.mes.matchAll(TAG_REGEX)];
+        if (matches.length === 0) return;
+
+        const results = [];
+        let hasFailure = false;
+
+        for (const match of matches) {
+            const action = match[1].toUpperCase();
+            const rawId = match[2];
+            const rawQty = match[3] ? Number(match[3]) : 1;
+
+            const outcome = action === 'ADD_ITEM'
+                ? addItemToBag(rawId, rawQty)
+                : removeItemFromBag(rawId, rawQty);
+
+            results.push(outcome.message);
+            if (!outcome.ok) hasFailure = true;
+        }
+
+        msg.extra[EXT_KEY] = { processed: true };
+        lastActionResult = results.join(' | ');
+
+        saveInventory();
+        if (typeof ctx.saveChatDebounced === 'function') {
+            ctx.saveChatDebounced();
+        }
+        if (overlayEl) renderAll();
+
+        showGlobalToast(lastActionResult, hasFailure);
+    }
+
+    // ---------- Cloud Position Persistence ----------
 
     function clampCloudPos(left, top) {
         if (!cloudEl) return { left, top };
@@ -540,10 +781,20 @@
                 loadInventory();
             });
         }
+        if (ctx.event_types.GENERATION_STARTED) {
+            ctx.eventSource.on(ctx.event_types.GENERATION_STARTED, () => {
+                syncInventoryPrompt();
+            });
+        }
+        if (ctx.event_types.MESSAGE_RECEIVED) {
+            ctx.eventSource.on(ctx.event_types.MESSAGE_RECEIVED, (messageIndex) => {
+                processMessageTags(messageIndex);
+            });
+        }
         eventsBound = true;
     }
 
-    // ---------- Inventory Logic ----------
+    // ---------- Inventory UI & Actions ----------
 
     function formatStats(s) {
         const parts = [];
@@ -578,6 +829,7 @@
         if (tmpl.slotType === 'consumable') {
             entry.qty--;
             if (entry.qty <= 0) bag[bagIdx] = null;
+            lastActionResult = `Player drank ${tmpl.name} (+50 HP).`;
             const saved = saveInventory();
             showToast(`Drank ${tmpl.name} (+50 HP)${saved ? '' : ' (open a chat to save)'}`, !saved);
             renderAll();
@@ -611,6 +863,7 @@
         }
 
         selection = { area: 'equip', key: targetSlot };
+        lastActionResult = `Player equipped ${tmpl.name} in ${EQUIP_LABEL[targetSlot]}.`;
         const saved = saveInventory();
         showToast(
             `${previous ? 'Swapped' : 'Equipped'} ${tmpl.name} → ${EQUIP_LABEL[targetSlot]}${saved ? '' : ' (open a chat to save)'}`,
@@ -631,21 +884,14 @@
         bag[emptyIdx] = entry;
         equipped[slotKey] = null;
         selection = { area: 'bag', key: emptyIdx };
+        lastActionResult = `Player unequipped ${tmpl.name} from ${EQUIP_LABEL[slotKey]}.`;
         const saved = saveInventory();
         showToast(`Unequipped ${tmpl.name}${saved ? '' : ' (open a chat to save)'}`, !saved);
         renderAll();
     }
 
     function updateTotals() {
-        let atk = 5, def = 2, mag = 0;
-        EQUIP_KEYS.forEach((k) => {
-            const entry = equipped[k];
-            if (!entry) return;
-            const s = ITEM_TEMPLATES[entry.id].stats;
-            atk += s.atk;
-            def += s.def;
-            mag += s.mag;
-        });
+        const { atk, def, mag } = getTotals();
         ui.totAtk.textContent = atk;
         ui.totDef.textContent = def;
         ui.totMag.textContent = mag;
@@ -847,7 +1093,7 @@
 
                         <div class="st-inv-section-title">Inventory Bag</div>
                         <div class="st-inv-bag-grid" id="st-inv-bag-grid"></div>
-                        <div class="st-inv-hint">Saved per chat &bull; Tap to inspect &bull; Double-tap (or button) to Equip / Unequip.</div>
+                        <div class="st-inv-hint">Saved per chat &bull; Synced to AI prompt &bull; Double-tap (or button) to Equip / Unequip.</div>
                     </div>
 
                     <div class="st-inv-inspector">
