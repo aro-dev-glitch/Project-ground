@@ -1,4 +1,7 @@
 (() => {
+    const EXT_KEY = 'cloud_rpg_inventory';
+    const BAG_SIZE = 12;
+
     const PAL = {
         K: '#16141c', f: '#2c263d',
         S: '#6d7892', L: '#b4c2d8', W: '#f4f7ff',
@@ -359,7 +362,6 @@
         },
     };
 
-    // Pre-bake every item once into a lightweight PNG data URL
     Object.entries(ITEM_TEMPLATES).forEach(([key, t]) => {
         t.dataUrl = bakeSpriteUrl(t.grid, PAL, key);
     });
@@ -380,15 +382,7 @@
         acc2: 'Accessory 2',
     };
 
-    const equipped = {
-        weapon1: null,
-        weapon2: null,
-        armor: null,
-        acc1: null,
-        acc2: null,
-    };
-
-    const bag = [
+    const DEFAULT_BAG = [
         { id: 'sword', qty: 1 },
         { id: 'axe', qty: 1 },
         { id: 'staff', qty: 1 },
@@ -403,14 +397,153 @@
         null,
     ];
 
+    const equipped = {
+        weapon1: null,
+        weapon2: null,
+        armor: null,
+        acc1: null,
+        acc2: null,
+    };
+
+    const bag = new Array(BAG_SIZE).fill(null);
+
     let selection = { area: 'bag', key: 0 };
     let toastTimer = null;
+    let eventsBound = false;
 
-    // Cached DOM elements (no recreation on click!)
     let overlayEl = null;
+    let cloudEl = null;
     const equipEls = {};
     const bagEls = [];
     let ui = {};
+
+    // ---------- SillyTavern Persistence Helpers ----------
+
+    function getCtx() {
+        return window.SillyTavern?.getContext?.() || null;
+    }
+
+    function hasActiveChat(ctx) {
+        return Boolean(ctx && ctx.chatMetadata && (ctx.chatId || ctx.groupId));
+    }
+
+    function sanitizeEntry(entry) {
+        if (!entry || typeof entry !== 'object') return null;
+        if (!ITEM_TEMPLATES[entry.id]) return null;
+        const qty = Math.max(1, Math.floor(Number(entry.qty) || 1));
+        return { id: entry.id, qty };
+    }
+
+    function resetStateToDefaults() {
+        EQUIP_KEYS.forEach((k) => {
+            equipped[k] = null;
+        });
+        for (let i = 0; i < BAG_SIZE; i++) {
+            const def = DEFAULT_BAG[i];
+            bag[i] = def ? { id: def.id, qty: def.qty } : null;
+        }
+    }
+
+    function saveInventory() {
+        const ctx = getCtx();
+        if (!hasActiveChat(ctx)) return false;
+
+        const cleanEquipped = {};
+        EQUIP_KEYS.forEach((k) => {
+            cleanEquipped[k] = equipped[k] ? { id: equipped[k].id, qty: equipped[k].qty } : null;
+        });
+
+        ctx.chatMetadata[EXT_KEY] = {
+            version: 1,
+            equipped: cleanEquipped,
+            bag: bag.map((item) => (item ? { id: item.id, qty: item.qty } : null)),
+        };
+
+        if (typeof ctx.saveMetadataDebounced === 'function') {
+            ctx.saveMetadataDebounced();
+        } else if (typeof ctx.saveMetadata === 'function') {
+            ctx.saveMetadata();
+        }
+        return true;
+    }
+
+    function loadInventory() {
+        const ctx = getCtx();
+        const saved = hasActiveChat(ctx) ? ctx.chatMetadata[EXT_KEY] : null;
+
+        if (saved && typeof saved === 'object') {
+            EQUIP_KEYS.forEach((k) => {
+                equipped[k] = sanitizeEntry(saved.equipped?.[k]);
+            });
+            for (let i = 0; i < BAG_SIZE; i++) {
+                bag[i] = sanitizeEntry(saved.bag?.[i]);
+            }
+        } else {
+            resetStateToDefaults();
+        }
+
+        if (selection.area === 'bag' && (selection.key < 0 || selection.key >= BAG_SIZE)) {
+            selection = { area: 'bag', key: 0 };
+        }
+        if (overlayEl) renderAll();
+    }
+
+    function clampCloudPos(left, top) {
+        if (!cloudEl) return { left, top };
+        const maxLeft = Math.max(0, window.innerWidth - cloudEl.offsetWidth);
+        const maxTop = Math.max(24, window.innerHeight - cloudEl.offsetHeight);
+        return {
+            left: Math.max(0, Math.min(maxLeft, left)),
+            top: Math.max(24, Math.min(maxTop, top)),
+        };
+    }
+
+    function saveCloudPos(left, top) {
+        const ctx = getCtx();
+        if (!ctx?.extensionSettings) return;
+        if (!ctx.extensionSettings[EXT_KEY]) {
+            ctx.extensionSettings[EXT_KEY] = {};
+        }
+        ctx.extensionSettings[EXT_KEY].cloudPos = {
+            left: Math.round(left),
+            top: Math.round(top),
+        };
+        if (typeof ctx.saveSettingsDebounced === 'function') {
+            ctx.saveSettingsDebounced();
+        }
+    }
+
+    function applySavedCloudPos() {
+        if (!cloudEl) return;
+        const ctx = getCtx();
+        const pos = ctx?.extensionSettings?.[EXT_KEY]?.cloudPos;
+        if (!pos || typeof pos.left !== 'number' || typeof pos.top !== 'number') return;
+
+        const clamped = clampCloudPos(pos.left, pos.top);
+        cloudEl.style.left = `${clamped.left}px`;
+        cloudEl.style.top = `${clamped.top}px`;
+    }
+
+    function bindSillyTavernEvents() {
+        if (eventsBound) return;
+        const ctx = getCtx();
+        if (!ctx?.eventSource || !ctx?.event_types) return;
+
+        if (ctx.event_types.CHAT_CHANGED) {
+            ctx.eventSource.on(ctx.event_types.CHAT_CHANGED, () => {
+                loadInventory();
+            });
+        }
+        if (ctx.event_types.APP_READY) {
+            ctx.eventSource.on(ctx.event_types.APP_READY, () => {
+                applySavedCloudPos();
+                loadInventory();
+            });
+        }
+        eventsBound = true;
+    }
+
+    // ---------- Inventory Logic ----------
 
     function formatStats(s) {
         const parts = [];
@@ -427,7 +560,7 @@
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => {
             ui.toast.className = 'st-inv-toast';
-        }, 2000);
+        }, 2200);
     }
 
     function getCompatibleSlots(slotType) {
@@ -445,7 +578,8 @@
         if (tmpl.slotType === 'consumable') {
             entry.qty--;
             if (entry.qty <= 0) bag[bagIdx] = null;
-            showToast(`Drank ${tmpl.name} (+50 HP)`);
+            const saved = saveInventory();
+            showToast(`Drank ${tmpl.name} (+50 HP)${saved ? '' : ' (open a chat to save)'}`, !saved);
             renderAll();
             return;
         }
@@ -460,7 +594,6 @@
 
         const previous = equipped[targetSlot];
 
-        // Stack-safe equip: only move 1 item if stack has qty > 1
         if (entry.qty > 1) {
             if (previous) {
                 const emptyIdx = bag.findIndex((b) => b === null);
@@ -478,7 +611,11 @@
         }
 
         selection = { area: 'equip', key: targetSlot };
-        showToast(`${previous ? 'Swapped' : 'Equipped'} ${tmpl.name} → ${EQUIP_LABEL[targetSlot]}`);
+        const saved = saveInventory();
+        showToast(
+            `${previous ? 'Swapped' : 'Equipped'} ${tmpl.name} → ${EQUIP_LABEL[targetSlot]}${saved ? '' : ' (open a chat to save)'}`,
+            !saved
+        );
         renderAll();
     }
 
@@ -494,7 +631,8 @@
         bag[emptyIdx] = entry;
         equipped[slotKey] = null;
         selection = { area: 'bag', key: emptyIdx };
-        showToast(`Unequipped ${tmpl.name}`);
+        const saved = saveInventory();
+        showToast(`Unequipped ${tmpl.name}${saved ? '' : ' (open a chat to save)'}`, !saved);
         renderAll();
     }
 
@@ -709,7 +847,7 @@
 
                         <div class="st-inv-section-title">Inventory Bag</div>
                         <div class="st-inv-bag-grid" id="st-inv-bag-grid"></div>
-                        <div class="st-inv-hint">Tap to inspect &bull; Double-tap (or button) to Equip / Unequip.</div>
+                        <div class="st-inv-hint">Saved per chat &bull; Tap to inspect &bull; Double-tap (or button) to Equip / Unequip.</div>
                     </div>
 
                     <div class="st-inv-inspector">
@@ -750,7 +888,6 @@
             toast: document.getElementById('st-inv-toast'),
         };
 
-        // Mount equipment slot buttons once
         const groupMap = {
             weapon1: document.getElementById('st-inv-g-weapons'),
             weapon2: document.getElementById('st-inv-g-weapons'),
@@ -780,9 +917,8 @@
             equipEls[key] = slotRef;
         });
 
-        // Mount 12 bag slot buttons once
         const bagGrid = document.getElementById('st-inv-bag-grid');
-        bag.forEach((_, idx) => {
+        for (let idx = 0; idx < BAG_SIZE; idx++) {
             const slotRef = makeSlotButton();
             slotRef.btn.addEventListener('click', () => {
                 selection = { area: 'bag', key: idx };
@@ -791,9 +927,8 @@
             slotRef.btn.addEventListener('dblclick', () => equipFromBag(idx));
             bagGrid.appendChild(slotRef.btn);
             bagEls.push(slotRef);
-        });
+        }
 
-        // Close handlers
         ui.close.addEventListener('click', () => toggleInventory(false));
         overlayEl.addEventListener('click', (e) => {
             if (e.target === overlayEl) toggleInventory(false);
@@ -803,8 +938,6 @@
                 toggleInventory(false);
             }
         });
-
-        renderAll();
     }
 
     function toggleInventory(forceOpen) {
@@ -815,18 +948,22 @@
 
         overlayEl.classList.toggle('open', shouldOpen);
         overlayEl.setAttribute('aria-hidden', String(!shouldOpen));
-        if (shouldOpen) renderAll();
+        if (shouldOpen) {
+            loadInventory();
+        }
     }
 
     function addFloatingCloud() {
         if (document.getElementById('floating-cloud-test')) return;
 
-        const cloud = document.createElement('div');
-        cloud.id = 'floating-cloud-test';
-        cloud.setAttribute('role', 'button');
-        cloud.setAttribute('aria-label', 'Open Inventory');
-        cloud.title = 'Tap to open Inventory (drag to move)';
-        document.body.appendChild(cloud);
+        cloudEl = document.createElement('div');
+        cloudEl.id = 'floating-cloud-test';
+        cloudEl.setAttribute('role', 'button');
+        cloudEl.setAttribute('aria-label', 'Open Inventory');
+        cloudEl.title = 'Tap to open Inventory (drag to move)';
+        document.body.appendChild(cloudEl);
+
+        applySavedCloudPos();
 
         let isDown = false;
         let moved = false;
@@ -836,7 +973,7 @@
         let origTop = 0;
         const DRAG_THRESHOLD = 8;
 
-        cloud.addEventListener('pointerdown', (e) => {
+        cloudEl.addEventListener('pointerdown', (e) => {
             if (e.button && e.button !== 0) return;
 
             isDown = true;
@@ -844,17 +981,17 @@
             startX = e.clientX;
             startY = e.clientY;
 
-            const rect = cloud.getBoundingClientRect();
+            const rect = cloudEl.getBoundingClientRect();
             origLeft = rect.left;
             origTop = rect.top;
 
-            cloud.style.left = `${origLeft}px`;
-            cloud.style.top = `${origTop}px`;
-            cloud.classList.add('dragging');
-            cloud.setPointerCapture(e.pointerId);
+            cloudEl.style.left = `${origLeft}px`;
+            cloudEl.style.top = `${origTop}px`;
+            cloudEl.classList.add('dragging');
+            cloudEl.setPointerCapture(e.pointerId);
         });
 
-        cloud.addEventListener('pointermove', (e) => {
+        cloudEl.addEventListener('pointermove', (e) => {
             if (!isDown) return;
 
             const dx = e.clientX - startX;
@@ -865,40 +1002,49 @@
             }
 
             if (moved) {
-                const maxLeft = window.innerWidth - cloud.offsetWidth;
-                const maxTop = window.innerHeight - cloud.offsetHeight;
-                const newLeft = Math.max(0, Math.min(maxLeft, origLeft + dx));
-                const newTop = Math.max(24, Math.min(maxTop, origTop + dy));
-
-                cloud.style.left = `${newLeft}px`;
-                cloud.style.top = `${newTop}px`;
+                const clamped = clampCloudPos(origLeft + dx, origTop + dy);
+                cloudEl.style.left = `${clamped.left}px`;
+                cloudEl.style.top = `${clamped.top}px`;
             }
         });
 
         function endInteraction(e) {
             if (!isDown) return;
             isDown = false;
-            cloud.classList.remove('dragging');
+            cloudEl.classList.remove('dragging');
 
-            if (cloud.hasPointerCapture(e.pointerId)) {
-                cloud.releasePointerCapture(e.pointerId);
+            if (cloudEl.hasPointerCapture(e.pointerId)) {
+                cloudEl.releasePointerCapture(e.pointerId);
             }
 
-            if (!moved) {
-                cloud.classList.remove('tapped');
-                void cloud.offsetWidth;
-                cloud.classList.add('tapped');
+            if (moved) {
+                const rect = cloudEl.getBoundingClientRect();
+                saveCloudPos(rect.left, rect.top);
+            } else {
+                cloudEl.classList.remove('tapped');
+                void cloudEl.offsetWidth;
+                cloudEl.classList.add('tapped');
                 toggleInventory();
             }
         }
 
-        cloud.addEventListener('pointerup', endInteraction);
-        cloud.addEventListener('pointercancel', endInteraction);
+        cloudEl.addEventListener('pointerup', endInteraction);
+        cloudEl.addEventListener('pointercancel', endInteraction);
+
+        window.addEventListener('resize', () => {
+            if (!cloudEl) return;
+            const rect = cloudEl.getBoundingClientRect();
+            const clamped = clampCloudPos(rect.left, rect.top);
+            cloudEl.style.left = `${clamped.left}px`;
+            cloudEl.style.top = `${clamped.top}px`;
+        });
     }
 
     function init() {
         createInventoryUI();
         addFloatingCloud();
+        bindSillyTavernEvents();
+        loadInventory();
     }
 
     if (document.readyState === 'loading') {
