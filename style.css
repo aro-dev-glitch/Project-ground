@@ -1,3 +1,4 @@
+@import './combat.css';
 /* Draggable Floating Cloud */
 #floating-cloud-test {
     position: fixed;
