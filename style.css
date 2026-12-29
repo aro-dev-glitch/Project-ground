@@ -5,9 +5,9 @@
 #floating-cloud-test {
     --cloud-color: #ffffff;
     --cloud-glow: rgba(0, 0, 0, 0.25);
-    --cloud-scale: 1;
     --cloud-opacity: 0.92;
     --cloud-speed: 5s;
+    --cloud-scale: 1;
 
     position: fixed;
     top: 80px;
@@ -24,9 +24,11 @@
     cursor: grab;
     z-index: 9998;
     animation: stCloudFloat var(--cloud-speed) ease-in-out infinite;
-    display: flex;
-    align-items: center;
-    justify-content: center;
+    transition: opacity 0.2s ease, background 0.25s ease, box-shadow 0.25s ease;
+}
+
+#floating-cloud-test.still {
+    animation: none;
 }
 
 #floating-cloud-test.dragging {
@@ -36,7 +38,11 @@
 }
 
 #floating-cloud-test.tapped {
-    animation: stCloudPop 0.25s ease, stCloudFloat var(--cloud-speed) ease-in-out infinite;
+    animation: stCloudPop 0.24s ease, stCloudFloat var(--cloud-speed) ease-in-out infinite;
+}
+
+#floating-cloud-test.still.tapped {
+    animation: stCloudPop 0.24s ease;
 }
 
 #floating-cloud-test::before,
@@ -45,6 +51,7 @@
     position: absolute;
     background: var(--cloud-color);
     border-radius: 50%;
+    transition: background 0.25s ease;
 }
 
 #floating-cloud-test::before {
@@ -61,13 +68,16 @@
     right: 18px;
 }
 
-/* Custom AI SVG mode replaces the white puff shape */
+/* Custom AI-drawn SVG icon mode (replaces default cloud shape) */
 #floating-cloud-test.has-custom-svg {
-    width: 64px;
-    height: 64px;
+    width: calc(64px * var(--cloud-scale));
+    height: calc(64px * var(--cloud-scale));
     background: transparent;
-    border-radius: 0;
+    border-radius: 12px;
     box-shadow: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 #floating-cloud-test.has-custom-svg::before,
@@ -75,18 +85,23 @@
     display: none;
 }
 
-#floating-cloud-test .st-cloud-custom-img {
+#floating-cloud-test .st-cloud-img {
     width: 100%;
     height: 100%;
     object-fit: contain;
     pointer-events: none;
-    filter: drop-shadow(0 4px 12px var(--cloud-glow));
+    filter: drop-shadow(0 4px 10px var(--cloud-glow));
+    display: none;
+}
+
+#floating-cloud-test.has-custom-svg .st-cloud-img {
+    display: block;
 }
 
 @keyframes stCloudFloat {
-    0% { transform: scale(var(--cloud-scale)) translate(0, 0); }
-    50% { transform: scale(var(--cloud-scale)) translate(14px, -10px); }
-    100% { transform: scale(var(--cloud-scale)) translate(0, 0); }
+    0% { transform: translate(0, 0) scale(var(--cloud-scale)); }
+    50% { transform: translate(14px, -9px) scale(var(--cloud-scale)); }
+    100% { transform: translate(0, 0) scale(var(--cloud-scale)); }
 }
 
 @keyframes stCloudPop {

@@ -1,0 +1,701 @@
+/* Global Floating Toast (shows AI item/theme updates even when bag is closed) */
+#st-inv-global-toast {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translate(-50%, -12px);
+    max-width: min(92vw, 480px);
+    padding: 8px 14px;
+    background: #102016;
+    border: 2px solid #34b355;
+    border-radius: 8px;
+    color: #8ef09c;
+    font-family: 'Courier New', Courier, monospace;
+    font-size: 12px;
+    font-weight: bold;
+    text-align: center;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    z-index: 10001;
+}
+
+#st-inv-global-toast.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+
+#st-inv-global-toast.warn {
+    background: #2b1414;
+    border-color: #b8566a;
+    color: #ffb4a2;
+}
+
+/* Scoped Inventory Modal Overlay (Themeable via CSS Variables) */
+#st-inv-overlay,
+#st-inv-overlay * {
+    box-sizing: border-box;
+}
+
+#st-inv-overlay {
+    --inv-bg: #1b1824;
+    --inv-surface: #14121c;
+    --inv-slot-bg: #100e17;
+    --inv-border: #3c3552;
+    --inv-border-soft: #322c46;
+    --inv-accent: #ffe868;
+    --inv-text: #e8e4f0;
+    --inv-muted: #9c94b8;
+    --inv-font: 'Courier New', Courier, monospace;
+    --inv-radius: 10px;
+    --inv-backdrop: rgba(8, 7, 12, 0.72);
+
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: var(--inv-backdrop);
+    backdrop-filter: blur(3px);
+    z-index: 10000;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    font-family: var(--inv-font);
+    color: var(--inv-text);
+}
+
+#st-inv-overlay.open {
+    display: flex;
+}
+
+#st-inv-overlay .st-inv-panel {
+    background: var(--inv-bg);
+    border: 3px solid var(--inv-border);
+    border-radius: var(--inv-radius);
+    padding: 16px;
+    max-width: 840px;
+    width: 100%;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.75);
+}
+
+/* Header */
+#st-inv-overlay .st-inv-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 2px solid var(--inv-border-soft);
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+}
+
+#st-inv-overlay .st-inv-title {
+    font-size: 14px;
+    font-weight: bold;
+    color: var(--inv-accent);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#st-inv-overlay .st-inv-header-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+#st-inv-overlay .st-inv-icon-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    margin: 0;
+    border: 2px solid var(--inv-border);
+    border-radius: 6px;
+    background: var(--inv-surface);
+    color: var(--inv-text);
+    font-size: 17px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: border-color 0.12s, background 0.12s;
+}
+
+#st-inv-overlay .st-inv-icon-btn:hover {
+    border-color: var(--inv-accent);
+}
+
+#st-inv-overlay .st-inv-icon-btn.active {
+    background: #2f4b82;
+    border-color: var(--inv-accent);
+    color: var(--inv-accent);
+}
+
+#st-inv-overlay .st-inv-icon-btn.close-btn {
+    font-size: 20px;
+}
+
+#st-inv-overlay .st-inv-icon-btn.close-btn:hover {
+    background: #6b2e3b;
+    border-color: #b8566a;
+}
+
+/* Main Inventory Body */
+#st-inv-overlay .st-inv-body {
+    display: grid;
+    grid-template-columns: 1fr 270px;
+    gap: 16px;
+}
+
+#st-inv-overlay .st-inv-section-title {
+    font-size: 12px;
+    font-weight: bold;
+    color: var(--inv-accent);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--inv-border-soft);
+    padding-bottom: 4px;
+}
+
+/* Equipment Slots Box (no forced stat bars) */
+#st-inv-overlay .st-inv-equip-box {
+    background: var(--inv-surface);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    padding: 12px;
+    margin-bottom: 14px;
+}
+
+#st-inv-overlay .st-inv-equip-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#st-inv-overlay .st-inv-equip-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#st-inv-overlay .st-inv-group-label {
+    font-size: 11px;
+    color: var(--inv-muted);
+    width: 116px;
+    flex-shrink: 0;
+}
+
+#st-inv-overlay .st-inv-group-slots {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+#st-inv-overlay .st-inv-slot-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+#st-inv-overlay .st-inv-slot-tag {
+    font-size: 9px;
+    color: var(--inv-muted);
+    text-transform: uppercase;
+}
+
+/* Slot Buttons */
+#st-inv-overlay .st-inv-slot {
+    width: 60px;
+    height: 60px;
+    padding: 0;
+    margin: 0;
+    background: var(--inv-slot-bg);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: border-color 0.12s, transform 0.1s;
+}
+
+#st-inv-overlay .st-inv-slot:hover {
+    border-color: #8273b0;
+    transform: translateY(-1px);
+}
+
+#st-inv-overlay .st-inv-slot:focus-visible,
+#st-inv-overlay .st-inv-btn:focus-visible,
+#st-inv-overlay .st-inv-icon-btn:focus-visible,
+#st-inv-overlay .st-inv-seg:focus-visible,
+#st-inv-overlay .st-inv-tab:focus-visible {
+    outline: 2px solid var(--inv-accent);
+    outline-offset: 2px;
+}
+
+#st-inv-overlay .st-inv-slot.active {
+    border-color: var(--inv-accent);
+    background: #1e1a2e;
+    box-shadow: inset 0 0 12px rgba(255, 232, 104, 0.22);
+}
+
+#st-inv-overlay .st-inv-slot.highlight {
+    border-color: #78e08f;
+    box-shadow: 0 0 10px rgba(120, 224, 143, 0.28);
+}
+
+/* Off Hand slot occupied by a 2H weapon or 2H shield */
+#st-inv-overlay .st-inv-slot.locked-2h {
+    border-style: dashed;
+    border-color: var(--inv-border);
+    opacity: 0.72;
+}
+
+#st-inv-overlay .st-inv-slot.locked-2h .st-inv-icon {
+    opacity: 0.35;
+}
+
+#st-inv-overlay .st-inv-2h-lock {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: bold;
+    color: var(--inv-accent);
+    text-shadow: 0 1px 3px #000;
+    pointer-events: none;
+}
+
+/* Exact integer pixel scale: 48px = 3x of 16x16 */
+#st-inv-overlay .st-inv-icon {
+    width: 48px;
+    height: 48px;
+    pointer-events: none;
+    object-fit: contain;
+}
+
+#st-inv-overlay .st-inv-icon.is-pixel,
+#st-inv-overlay .st-inv-zoom.is-pixel {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+}
+
+#st-inv-overlay .st-inv-icon.is-smooth,
+#st-inv-overlay .st-inv-zoom.is-smooth {
+    image-rendering: auto;
+}
+
+#st-inv-overlay .st-inv-qty {
+    position: absolute;
+    bottom: 2px;
+    right: 4px;
+    font-size: 10px;
+    font-weight: bold;
+    color: #ffffff;
+    text-shadow: 1px 1px 0 #000000;
+    pointer-events: none;
+}
+
+#st-inv-overlay .st-inv-hand-badge {
+    position: absolute;
+    top: 2px;
+    left: 3px;
+    font-size: 8px;
+    font-weight: bold;
+    color: var(--inv-accent);
+    background: rgba(0, 0, 0, 0.65);
+    padding: 1px 3px;
+    border-radius: 3px;
+    pointer-events: none;
+}
+
+/* Bag Grid */
+#st-inv-overlay .st-inv-bag-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+    gap: 8px;
+}
+
+#st-inv-overlay .st-inv-bag-grid .st-inv-slot {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+}
+
+#st-inv-overlay .st-inv-hint {
+    font-size: 10px;
+    color: var(--inv-muted);
+    margin-top: 8px;
+    line-height: 1.4;
+}
+
+/* Inspector Panel */
+#st-inv-overlay .st-inv-inspector {
+    background: var(--inv-surface);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#st-inv-overlay .st-inv-preview {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* Exact integer pixel scale: 64px = 4x of 16x16 */
+#st-inv-overlay .st-inv-zoom {
+    width: 64px;
+    height: 64px;
+    background: var(--inv-slot-bg);
+    border: 2px solid var(--inv-border);
+    border-radius: 6px;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+#st-inv-overlay .st-inv-name {
+    font-size: 14px;
+    font-weight: bold;
+    line-height: 1.25;
+}
+
+#st-inv-overlay .st-inv-type {
+    font-size: 11px;
+    color: var(--inv-muted);
+    margin-top: 2px;
+}
+
+#st-inv-overlay .st-inv-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+#st-inv-overlay .st-inv-pill {
+    font-size: 9px;
+    font-weight: bold;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--inv-slot-bg);
+    border: 1px solid var(--inv-border);
+    color: var(--inv-accent);
+}
+
+#st-inv-overlay .st-inv-pill.muted {
+    color: var(--inv-muted);
+}
+
+/* Freeform AI Traits / Optional Stats */
+#st-inv-overlay .st-inv-traits {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: var(--inv-slot-bg);
+    border: 1px solid var(--inv-border-soft);
+    border-radius: 5px;
+    padding: 7px 8px;
+}
+
+#st-inv-overlay .st-inv-traits:empty {
+    display: none;
+}
+
+#st-inv-overlay .st-inv-trait-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+#st-inv-overlay .st-inv-trait-key {
+    color: var(--inv-muted);
+}
+
+#st-inv-overlay .st-inv-trait-val {
+    color: #78e08f;
+    font-weight: bold;
+    text-align: right;
+}
+
+#st-inv-overlay .st-inv-desc {
+    font-size: 11px;
+    color: var(--inv-text);
+    opacity: 0.9;
+    line-height: 1.45;
+    min-height: 36px;
+    white-space: pre-wrap;
+}
+
+#st-inv-overlay .st-inv-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+/* Buttons */
+#st-inv-overlay .st-inv-btn {
+    width: 100%;
+    margin: 0;
+    background: #2f4b82;
+    color: #ffffff;
+    border: 2px solid #5c84d6;
+    border-radius: 5px;
+    padding: 8px 10px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: bold;
+    cursor: pointer;
+    text-transform: uppercase;
+    touch-action: manipulation;
+}
+
+#st-inv-overlay .st-inv-btn:hover:not(:disabled) {
+    background: #3b5fa3;
+}
+
+#st-inv-overlay .st-inv-btn.alt {
+    background: #3b3260;
+    border-color: #7c6ec0;
+}
+
+#st-inv-overlay .st-inv-btn.alt:hover:not(:disabled) {
+    background: #4b4078;
+}
+
+#st-inv-overlay .st-inv-btn.unequip {
+    background: #6b2e3b;
+    border-color: #b8566a;
+}
+
+#st-inv-overlay .st-inv-btn.unequip:hover:not(:disabled) {
+    background: #853848;
+}
+
+#st-inv-overlay .st-inv-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+/* Toast */
+#st-inv-overlay .st-inv-toast {
+    font-size: 11px;
+    color: #8ef09c;
+    background: #102016;
+    border: 1px solid #2b6e3f;
+    border-radius: 4px;
+    padding: 6px 8px;
+    text-align: center;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    min-height: 28px;
+}
+
+#st-inv-overlay .st-inv-toast.show {
+    opacity: 1;
+}
+
+#st-inv-overlay .st-inv-toast.warn {
+    color: #ffb4a2;
+    background: #2b1414;
+    border-color: #8a3434;
+}
+
+/* Secondary Panes (Two-Prompt Editor & Settings) */
+#st-inv-overlay .st-inv-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+#st-inv-overlay .st-inv-prompt-tabs {
+    display: flex;
+    gap: 8px;
+}
+
+#st-inv-overlay .st-inv-tab {
+    flex: 1;
+    margin: 0;
+    padding: 8px 10px;
+    background: var(--inv-surface);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    color: var(--inv-muted);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: bold;
+    text-transform: uppercase;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+#st-inv-overlay .st-inv-tab.active {
+    background: #262138;
+    border-color: var(--inv-accent);
+    color: var(--inv-accent);
+}
+
+#st-inv-overlay .st-inv-prompt-note {
+    font-size: 11px;
+    color: var(--inv-muted);
+    line-height: 1.45;
+}
+
+#st-inv-overlay .st-inv-prompt-note code {
+    color: var(--inv-accent);
+    background: var(--inv-slot-bg);
+    padding: 1px 4px;
+    border-radius: 3px;
+}
+
+#st-inv-overlay .st-inv-prompt-text {
+    width: 100%;
+    min-height: 190px;
+    padding: 10px;
+    margin: 0;
+    background: var(--inv-slot-bg);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    color: var(--inv-text);
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 1.45;
+    resize: vertical;
+}
+
+#st-inv-overlay .st-inv-btn-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+#st-inv-overlay .st-inv-btn-row .st-inv-btn {
+    flex: 1 1 120px;
+}
+
+#st-inv-overlay .st-inv-prompt-preview {
+    margin: 0;
+    padding: 10px;
+    background: #0d0b12;
+    border: 1px solid var(--inv-border-soft);
+    border-radius: 6px;
+    color: #9ee8b0;
+    font-family: inherit;
+    font-size: 10px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+/* Settings Cards */
+#st-inv-overlay .st-inv-settings-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+#st-inv-overlay .st-inv-setting-card {
+    background: var(--inv-surface);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 6px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+#st-inv-overlay .st-inv-setting-title {
+    font-size: 12px;
+    font-weight: bold;
+    color: var(--inv-accent);
+    text-transform: uppercase;
+}
+
+#st-inv-overlay .st-inv-setting-desc {
+    font-size: 11px;
+    color: var(--inv-muted);
+    line-height: 1.4;
+}
+
+#st-inv-overlay .st-inv-seg-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+#st-inv-overlay .st-inv-seg {
+    flex: 1 1 68px;
+    margin: 0;
+    padding: 7px 8px;
+    background: var(--inv-slot-bg);
+    border: 2px solid var(--inv-border-soft);
+    border-radius: 5px;
+    color: var(--inv-text);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: bold;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+#st-inv-overlay .st-inv-seg:hover {
+    border-color: #8273b0;
+}
+
+#st-inv-overlay .st-inv-seg.active {
+    background: #2f4b82;
+    border-color: var(--inv-accent);
+    color: var(--inv-accent);
+}
+
+/* Mobile Layout */
+@media (max-width: 720px) {
+    #st-inv-overlay .st-inv-body,
+    #st-inv-overlay .st-inv-settings-grid {
+        grid-template-columns: 1fr;
+    }
+
+    #st-inv-overlay .st-inv-equip-group {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 6px;
+    }
+
+    #st-inv-overlay .st-inv-group-label {
+        width: auto;
+    }
+
+    #st-inv-overlay .st-inv-bag-grid {
+        grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+    }
+
+    #st-inv-overlay .st-inv-slot {
+        width: 52px;
+        height: 52px;
+    }
+
+    /* Exact integer pixel scale: 32px = 2x of 16x16 on small phones */
+    #st-inv-overlay .st-inv-icon {
+        width: 32px;
+        height: 32px;
+    }
+}

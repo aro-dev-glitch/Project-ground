@@ -9,10 +9,7 @@ const BLEED_TICK_INTERVAL = 0.25;
 const BLEED_DOT_PCT = 0.0025;    // 0.25% max HP per 0.25s (1%/s)
 const EPS = 1e-5;
 
-let getPlayerStatsFn = () => ({
-    str: 10, dex: 10, int: 10, cha: 10,
-    maxHp: 200, physAtk: 5, magAtk: 0, atk: 5, def: 2, atkSpeed: 1,
-});
+let getInventorySummaryFn = () => '';
 
 let overlayEl = null;
 let toastEl = null;
@@ -41,30 +38,30 @@ function createRng(seed) {
     };
 }
 
-function playerDefaultsFromInventory() {
-    const inv = getPlayerStatsFn() || {};
-    const maxHp = Math.max(1, Math.round(inv.maxHp || 200));
-    const atk = Math.max(1, Math.round(inv.atk || 5));
-    const atkSpeed = clampNum(inv.atkSpeed, 1, 0.2, 4);
-    const blockPct = Math.min(60, 10 + Math.floor((inv.def || 0) / 2));
-    return {
-        maxHp,
-        atk,
-        physAtk: Math.round(inv.physAtk ?? atk),
-        magAtk: Math.round(inv.magAtk ?? 0),
-        def: Math.round(inv.def ?? 2),
-        atkSpeed,
-        blockPct,
-    };
+function getCompactGearLine() {
+    const raw = typeof getInventorySummaryFn === 'function' ? (getInventorySummaryFn() || '') : '';
+    if (!raw) return 'Gear: open a chat to view equipped items.';
+
+    const lines = raw.split('\n');
+    const picks = [];
+    for (const prefix of ['Main Hand:', 'Off Hand:', 'Armor:', 'Accessory 1:', 'Accessory 2:']) {
+        const found = lines.find((l) => l.startsWith(prefix));
+        if (!found) continue;
+        // Strip long description after em-dash so the modal header stays compact
+        const short = found.split('—')[0].trim();
+        if (!short.endsWith(': None')) picks.push(short);
+    }
+    return picks.length ? `Equipped: ${picks.join(' • ')}` : 'Equipped: None (unarmed)';
 }
 
 function buildFighter(cfg, side, startTime) {
+    const maxHp = clampNum(cfg.maxHp, 200, 1, 1000000);
     return {
         side,
-        name: String(cfg.name || (side === 'A' ? 'Player' : 'Enemy')).trim().slice(0, 28),
-        maxHp: clampNum(cfg.maxHp, 200, 1, 1000000),
-        hp: clampNum(cfg.maxHp, 200, 1, 1000000),
-        atk: clampNum(cfg.atk, 10, 1, 1000000),
+        name: String(cfg.name || (side === 'A' ? 'Player' : 'Enemy')).trim().slice(0, 28) || (side === 'A' ? 'Player' : 'Enemy'),
+        maxHp,
+        hp: maxHp,
+        atk: clampNum(cfg.atk, 15, 1, 1000000),
         atkSpeed: clampNum(cfg.atkSpeed, 1, 0.2, 10),
         crit: clampNum(cfg.crit, 5, 0, 100) / 100,
         bleedChance: clampNum(cfg.bleedChance, 0, 0, 100) / 100,
@@ -238,7 +235,7 @@ function resolveAttack(sim, rng, attacker, defender) {
     finishIfDefeated(sim, defender, attacker);
 }
 
-// Pure headless text combat simulation (< 1 ms, zero graphics!)
+// Pure headless text combat simulation (< 1 ms, zero graphics)
 function runTextCombat(seed, configA, configB) {
     const cleanSeed = seed >>> 0;
     const rng = createRng(cleanSeed);
@@ -376,7 +373,7 @@ function readUIConfigs() {
     const side = (s) => ({
         name: $(`stc-name${s}`).value.trim() || (s === 'A' ? 'Player' : 'Enemy'),
         maxHp: clampNum($(`stc-hp${s}`).value, 200, 1, 1000000),
-        atk: clampNum($(`stc-atk${s}`).value, 10, 1, 1000000),
+        atk: clampNum($(`stc-atk${s}`).value, 15, 1, 1000000),
         atkSpeed: clampNum($(`stc-aspd${s}`).value, 1, 0.2, 10),
         crit: clampNum($(`stc-crit${s}`).value, 5, 0, 100),
         bleedChance: clampNum($(`stc-bleed${s}`).value, 0, 0, 100),
@@ -399,14 +396,9 @@ function writeUIConfig(side, cfg) {
     $(`stc-dodge${side}`).value = fmt(cfg.dodgeChance);
 }
 
-function syncPlayerFromInventory() {
-    const p = playerDefaultsFromInventory();
-    $('stc-hpA').value = p.maxHp;
-    $('stc-atkA').value = p.atk;
-    $('stc-aspdA').value = p.atkSpeed.toFixed(2).replace(/\.00$/, '');
-    $('stc-blockA').value = p.blockPct;
-    $('stc-gear-line').textContent =
-        `Gear Sync → HP ${p.maxHp} • ATK ${p.atk} (${p.physAtk}P + ${p.magAtk}M) • Atk/s ${p.atkSpeed.toFixed(2)} • DEF ${p.def} (${p.blockPct}% Block)`;
+function refreshGearLine() {
+    if (!$('stc-gear-line')) return;
+    $('stc-gear-line').textContent = getCompactGearLine();
 }
 
 function renderResult(res) {
@@ -447,39 +439,39 @@ function createCombatUI() {
     overlayEl.innerHTML = `
         <div class="stc-panel" role="dialog" aria-modal="true" aria-label="Text Combat Log">
             <div class="stc-header">
-                <span class="stc-title">⚔ Combat (Text Mode)</span>
+                <span class="stc-title">⚔ Combat Log</span>
                 <div class="stc-header-right">
                     <span class="stc-seed-badge" id="stc-seed">Seed: —</span>
                     <button type="button" class="stc-close" id="stc-close" aria-label="Close combat">&times;</button>
                 </div>
             </div>
 
-            <div class="stc-gear-line" id="stc-gear-line">Syncing inventory stats…</div>
+            <div class="stc-gear-line" id="stc-gear-line">Equipped: None</div>
             <div class="stc-summary" id="stc-summary" role="status" aria-live="polite">
-                No fights yet — run one here or let the AI trigger start_combat in RP!
+                No fights yet — let the AI call start_combat during RP, or run a test fight below!
             </div>
 
             <div class="stc-controls">
                 <button type="button" id="stc-btnFight">Fight!</button>
                 <button type="button" id="stc-btnReplay" class="stc-replay" disabled>Replay Seed</button>
-                <button type="button" id="stc-btnSync" class="stc-sync">Sync Gear</button>
+                <button type="button" id="stc-btnSync" class="stc-sync">Refresh Gear</button>
                 <button type="button" id="stc-btnSend" class="stc-send" disabled>Send Log to Chat</button>
             </div>
 
             <details class="stc-details">
-                <summary>Edit Fighter Stats</summary>
+                <summary>Edit Fighter Stats (Manual Test)</summary>
                 <div class="stc-fighters">
                     <div class="stc-card">
                         <h3>Player (A)</h3>
                         <div class="stc-grid">
                             <label>Name <input type="text" id="stc-nameA" value="Player" /></label>
                             <label>HP <input type="number" id="stc-hpA" value="200" min="1" /></label>
-                            <label>ATK <input type="number" id="stc-atkA" value="5" min="1" /></label>
+                            <label>ATK <input type="number" id="stc-atkA" value="20" min="1" /></label>
                             <label>Atk/s <input type="number" id="stc-aspdA" value="1" min="0.2" max="10" step="0.05" /></label>
                             <label>Crit % <input type="number" id="stc-critA" value="5" min="0" max="100" step="0.5" /></label>
                             <label>Bleed % <input type="number" id="stc-bleedA" value="15" min="0" max="100" step="0.5" /></label>
                             <label>Resist % <input type="number" id="stc-resistA" value="0" min="0" max="100" step="0.5" /></label>
-                            <label>Block % <input type="number" id="stc-blockA" value="10" min="0" max="100" step="0.5" /></label>
+                            <label>Block % <input type="number" id="stc-blockA" value="15" min="0" max="100" step="0.5" /></label>
                             <label>Dodge % <input type="number" id="stc-dodgeA" value="5" min="0" max="100" step="0.5" /></label>
                         </div>
                     </div>
@@ -516,7 +508,7 @@ function createCombatUI() {
         }
     });
 
-    $('stc-btnSync').addEventListener('click', syncPlayerFromInventory);
+    $('stc-btnSync').addEventListener('click', refreshGearLine);
     $('stc-btnFight').addEventListener('click', () => {
         const cfgs = readUIConfigs();
         const seed = Math.floor(Math.random() * 1_000_000_000);
@@ -528,12 +520,12 @@ function createCombatUI() {
     });
     $('stc-btnSend').addEventListener('click', sendLastLogToChat);
 
-    syncPlayerFromInventory();
+    refreshGearLine();
 }
 
 export function openCombatArena() {
     createCombatUI();
-    syncPlayerFromInventory();
+    refreshGearLine();
     if (lastResult) renderResult(lastResult);
     overlayEl.classList.add('open');
     overlayEl.setAttribute('aria-hidden', 'false');
@@ -554,8 +546,11 @@ function registerCombatTool() {
         name: 'start_combat',
         displayName: 'Start Text Combat',
         description:
-            'Instantly resolve a fair text-based combat between the player and an enemy using the player\'s real equipped inventory stats (HP, STR/INT-scaled ATK, DEX atk/s, DEF block %). ' +
-            'Scale enemy stats to fit the story without asking the user for numbers:\n' +
+            'Instantly resolve a fair text-based combat between the player and an enemy. ' +
+            'Read the player\'s equipped items, descriptions, and freeform traits from [INVENTORY] (plus current story condition) ' +
+            'and translate them into fair numeric stats for BOTH the player and enemy without asking the user for numbers.\n' +
+            'Handedness tips: 2H weapons = higher atk, slower atk/s; 1H weapon + 1H shield = balanced atk + higher block; 2H tower shield = very high block, low atk/s; fast/light weapons = higher atk/s & crit/dodge.\n' +
+            'Rough enemy power guide:\n' +
             '- Weak (slime, rat): 60-120 HP, 8-14 ATK, 0.8-1.2 atk/s\n' +
             '- Normal (goblin, wolf, bandit): 150-250 HP, 14-22 ATK, 1.0-1.5 atk/s\n' +
             '- Elite (knight, assassin, ogre): 280-450 HP, 22-34 ATK, 1.0-2.0 atk/s\n' +
@@ -574,30 +569,29 @@ function registerCombatTool() {
                 enemy_block: { type: 'number', description: 'Enemy block chance 0-100 (default 10).' },
                 enemy_dodge: { type: 'number', description: 'Enemy dodge chance 0-100 (default 5).' },
                 player_name: { type: 'string', description: 'Optional player name (default "Player").' },
-                player_hp: { type: 'number', description: 'Optional HP override (defaults to inventory HP).' },
-                player_atk: { type: 'number', description: 'Optional ATK override (defaults to inventory scaled ATK).' },
-                player_atk_speed: { type: 'number', description: 'Optional atk/s override (defaults to DEX atk/s).' },
-                player_crit: { type: 'number', description: 'Optional crit % (default 5).' },
-                player_bleed: { type: 'number', description: 'Optional bleed % (default 15).' },
-                player_block: { type: 'number', description: 'Optional block % override (defaults from inventory DEF).' },
-                player_dodge: { type: 'number', description: 'Optional dodge % (default 5).' },
+                player_hp: { type: 'number', description: 'Player max/current HP translated from story condition & gear.' },
+                player_atk: { type: 'number', description: 'Player attack translated from equipped weapon description & traits.' },
+                player_atk_speed: { type: 'number', description: 'Player attacks/sec (e.g. 0.8 heavy 2H, 1.0-1.3 balanced, 1.5+ fast).' },
+                player_crit: { type: 'number', description: 'Player crit chance 0-100 (default 5).' },
+                player_bleed: { type: 'number', description: 'Player bleed chance 0-100 (default 10).' },
+                player_bleed_resist: { type: 'number', description: 'Player bleed resist 0-100 (default 0).' },
+                player_block: { type: 'number', description: 'Player block chance 0-100 translated from armor & shields.' },
+                player_dodge: { type: 'number', description: 'Player dodge chance 0-100 translated from weight & agility.' },
                 show_log: { type: 'boolean', description: 'Open the text log popup automatically (default false for smoother RP).' },
             },
-            required: ['enemy_name', 'enemy_hp', 'enemy_atk'],
+            required: ['enemy_name', 'enemy_hp', 'enemy_atk', 'player_hp', 'player_atk'],
         },
         formatMessage: (args) => `Resolved combat vs ${args?.enemy_name || 'Enemy'}`,
         action: async (args = {}) => {
-            const p = playerDefaultsFromInventory();
-
             const configA = {
                 name: args.player_name || 'Player',
-                maxHp: args.player_hp ?? p.maxHp,
-                atk: args.player_atk ?? p.atk,
-                atkSpeed: args.player_atk_speed ?? p.atkSpeed,
+                maxHp: args.player_hp ?? 200,
+                atk: args.player_atk ?? 20,
+                atkSpeed: args.player_atk_speed ?? 1,
                 crit: args.player_crit ?? 5,
-                bleedChance: args.player_bleed ?? 15,
-                bleedResist: 0,
-                blockChance: args.player_block ?? p.blockPct,
+                bleedChance: args.player_bleed ?? 10,
+                bleedResist: args.player_bleed_resist ?? 0,
+                blockChance: args.player_block ?? 15,
                 dodgeChance: args.player_dodge ?? 5,
             };
 
@@ -620,6 +614,7 @@ function registerCombatTool() {
             if (overlayEl) {
                 writeUIConfig('A', configA);
                 writeUIConfig('B', configB);
+                refreshGearLine();
                 renderResult(result);
             }
 
@@ -650,8 +645,8 @@ function registerCombatTool() {
 }
 
 export function initCombat(options = {}) {
-    if (typeof options.getPlayerStats === 'function') {
-        getPlayerStatsFn = options.getPlayerStats;
+    if (typeof options.getInventorySummary === 'function') {
+        getInventorySummaryFn = options.getInventorySummary;
     }
     registerCombatTool();
 }
