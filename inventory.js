@@ -868,18 +868,15 @@ function buildCustomItem(raw, useCurrentSettingsForNew = false) {
 
 function extractCreateItemTags(text) {
     const found = [];
-    const marker = '[CREATE_ITEM:';
-    const upper = text.toUpperCase();
-    let pos = 0;
+    const markerRegex = /\[(CREATE_ITEM|ADD_ITEM):/gi;
+    let match;
 
-    while (pos < text.length) {
-        const start = upper.indexOf(marker, pos);
-        if (start === -1) break;
-
-        let i = start + marker.length;
+    while ((match = markerRegex.exec(text)) !== null) {
+        let i = match.index + match[0].length;
         while (i < text.length && /\s/.test(text[i])) i++;
+
+        // Ignore normal [ADD_ITEM: item_id, qty] tags — only parse JSON objects { ... }
         if (text[i] !== '{') {
-            pos = start + marker.length;
             continue;
         }
 
@@ -909,20 +906,20 @@ function extractCreateItemTags(text) {
         }
 
         if (jsonEnd === -1) {
-            found.push({ ok: false, error: 'Unclosed JSON in CREATE_ITEM tag.' });
+            found.push({ ok: false, error: `Unclosed JSON in ${match[1].toUpperCase()} tag.` });
             break;
         }
 
         let closeIdx = jsonEnd;
         while (closeIdx < text.length && /\s/.test(text[closeIdx])) closeIdx++;
         if (text[closeIdx] !== ']') {
-            found.push({ ok: false, error: 'Missing closing ] in CREATE_ITEM tag.' });
-            pos = jsonEnd;
+            found.push({ ok: false, error: `Missing closing ] in ${match[1].toUpperCase()} tag.` });
+            markerRegex.lastIndex = jsonEnd;
             continue;
         }
 
         found.push({ ok: true, rawJson: text.slice(jsonStart, jsonEnd) });
-        pos = closeIdx + 1;
+        markerRegex.lastIndex = closeIdx + 1;
     }
     return found;
 }
