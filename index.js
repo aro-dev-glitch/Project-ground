@@ -1,4 +1,3 @@
-
 import {
     initInventory,
     toggleInventory,
