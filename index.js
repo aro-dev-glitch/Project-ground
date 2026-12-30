@@ -1,4 +1,5 @@
 import {
+import {
     initInventory,
     toggleInventory,
     closeInventory,
@@ -6,8 +7,8 @@ import {
     syncInventoryPrompt,
     processMessageTags,
     getInventoryPromptBlock,
-    sanitizeSvgMarkup,
 } from './inventory.js';
+import { sanitizeSvgMarkup } from './svg.js';
 import { initCombat, openCombatArena } from './combat.js';
 
 const EXT_KEY = 'cloud_rpg_inventory';
