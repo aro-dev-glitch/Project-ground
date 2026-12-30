@@ -1,25 +1,21 @@
+import {
+    VALID_SLOT_TYPES,
+    FALLBACK_ICON_BY_SLOT,
+    DEFAULT_TYPE_LABEL,
+    SLOT_GHOSTS,
+    ITEM_TEMPLATES,
+    DEFAULT_BAG,
+} from './items.js';
+import {
+    sanitizeSvgMarkup,
+    bakeSvgIntoCache,
+    clearSvgCache,
+} from './svg.js';
+
 const EXT_KEY = 'cloud_rpg_inventory';
 const BAG_SIZE = 12;
 const TAG_REGEX = /\[(ADD_ITEM|REMOVE_ITEM):\s*([a-zA-Z0-9_]+)(?:\s*,\s*(\d+))?\]/gi;
-
 const VALID_RESOLUTIONS = [16, 32, 64, 128];
-const VALID_SLOT_TYPES = ['weapon', 'shield', 'armor', 'acc', 'consumable', 'misc'];
-const FALLBACK_ICON_BY_SLOT = {
-    weapon: 'sword',
-    shield: 'shield',
-    armor: 'ironArmor',
-    acc: 'ring',
-    consumable: 'hpPotion',
-    misc: 'coins',
-};
-const DEFAULT_TYPE_LABEL = {
-    weapon: 'Weapon',
-    shield: 'Shield',
-    armor: 'Armor',
-    acc: 'Accessory',
-    consumable: 'Consumable',
-    misc: 'Item',
-};
 
 const DEFAULT_SYSTEM_PROMPT = [
     '{{INVENTORY}}',
@@ -45,459 +41,6 @@ const DEFAULT_SYSTEM_PROMPT = [
     'Valid item_id values: {{ITEM_IDS}}.',
 ].join('\n');
 
-const PAL = {
-    K: '#16141c', f: '#2c263d',
-    S: '#6d7892', L: '#b4c2d8', W: '#f4f7ff',
-    g: '#9c6414', G: '#e8a820', Y: '#ffe868',
-    b: '#5a3418', B: '#8c5428', t: '#c4864b',
-    r: '#8e1424', R: '#e02838', p: '#ff8a94',
-    u: '#14388e', U: '#2874e0', c: '#78c8ff',
-    v: '#1e6b34', V: '#34b355', e: '#8ef09c',
-    a: '#88bed8', A: '#d4f2ff',
-};
-
-function bakeAsciiUrl(rows, palette, label) {
-    if (!rows || !rows.length) return '';
-    const h = rows.length;
-    const w = rows[0].length;
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    const cx = c.getContext('2d');
-
-    for (let y = 0; y < h; y++) {
-        const row = rows[y];
-        if (row.length !== w) {
-            console.warn(`[Cloud Inventory] Row ${y} mismatch in "${label}" (${row.length} vs ${w})`);
-        }
-        for (let x = 0; x < row.length; x++) {
-            const ch = row[x];
-            if (ch === '.' || ch === ' ') continue;
-            const col = palette[ch];
-            if (!col) {
-                console.warn(`[Cloud Inventory] Unknown palette key "${ch}" in "${label}" at (${x},${y})`);
-                continue;
-            }
-            cx.fillStyle = col;
-            cx.fillRect(x, y, 1, 1);
-        }
-    }
-    return c.toDataURL('image/png');
-}
-
-const SLOT_GHOSTS = {
-    hand: bakeAsciiUrl([
-        '............ffff',
-        '...........fffff',
-        '..........fffff.',
-        '.........fffff..',
-        '........fffff...',
-        '.......fffff....',
-        '......fffff.....',
-        '..ff.fffff......',
-        '.ffffffff.......',
-        '..ffffffff......',
-        '...ffffffff.....',
-        '..ffff.ffff.....',
-        '.ffff...fff.....',
-        'ffff............',
-        'ffff............',
-        '.ff.............',
-    ], PAL, 'ghost:hand'),
-    armor: bakeAsciiUrl([
-        '................',
-        '..ffff....ffff..',
-        '.ffffffffffffff.',
-        'ffffffffffffffff',
-        'ffffffffffffffff',
-        'ffffffffffffffff',
-        '.ffffffffffffff.',
-        '..ffffffffffff..',
-        '..ffffffffffff..',
-        '..ffffffffffff..',
-        '..ffffffffffff..',
-        '..ffffffffffff..',
-        '..ffffffffffff..',
-        '...ffffffffff...',
-        '................',
-        '................',
-    ], PAL, 'ghost:armor'),
-    acc: bakeAsciiUrl([
-        '................',
-        '......ffff......',
-        '.....ffffff.....',
-        '....ffffffff....',
-        '....ffffffff....',
-        '...ffffffffff...',
-        '..fff......fff..',
-        '.fff........fff.',
-        '.ff..........ff.',
-        '.ff..........ff.',
-        '.ff..........ff.',
-        '..ff........ff..',
-        '...fff....fff...',
-        '....ffffffff....',
-        '.....ffffff.....',
-        '................',
-    ], PAL, 'ghost:acc'),
-};
-
-// Default 16x16 pixelated items (story-first descriptions + optional traits)
-const ITEM_TEMPLATES = {
-    sword: {
-        name: 'Knight Blade',
-        slotType: 'weapon',
-        hands: 1,
-        typeLabel: 'Weapon',
-        color: '#78c8ff',
-        desc: 'Balanced steel sword. Light enough to pair with a shield or second blade.',
-        traits: { Damage: 'Moderate (Slash)', Speed: 'Fast' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '............KKKK',
-            '...........KWWWK',
-            '..........KWWLSK',
-            '.........KWWLSK.',
-            '........KWWLSK..',
-            '.......KWWLSK...',
-            '......KWWLSK....',
-            '..KK.KWWLSK.....',
-            '.KGYKKWLSK......',
-            '..KGYKLSKK......',
-            '...KGYKKGYK.....',
-            '..KbBKKKGYK.....',
-            '.KbBK..KKK......',
-            'KGYK............',
-            'KggK............',
-            '.KK.............',
-        ],
-    },
-    axe: {
-        name: 'Battle Axe',
-        slotType: 'weapon',
-        hands: 2,
-        typeLabel: 'Weapon',
-        color: '#ff8a94',
-        desc: 'Heavy double-bit iron axe requiring both hands to swing.',
-        traits: { Damage: 'Heavy (Cleave)', Speed: 'Slow' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '......KKKKK.....',
-            '....KKWWLLSK....',
-            '...KWWLLSSSKK...',
-            '..KWWLSSKbBKK...',
-            '..KWLSSKbBKSSK..',
-            '..KWLSKbBKWLSK..',
-            '...KKKbBKWLSSK..',
-            '....KbBK.KKK....',
-            '...KbBK.........',
-            '..KbBK..........',
-            '.KbBK...........',
-            'KGYK............',
-            'KggK............',
-            '.KK.............',
-            '................',
-        ],
-    },
-    staff: {
-        name: 'Flame Staff',
-        slotType: 'weapon',
-        hands: 2,
-        typeLabel: 'Weapon',
-        color: '#ffe868',
-        desc: 'Tall oak staff crowned with a flickering ember orb.',
-        traits: { Element: 'Fire', Type: 'Arcane Focus' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '...........KKK..',
-            '..........KYRYK.',
-            '.........KYRWRYK',
-            '.........KYRRRYK',
-            '..........KGYGK.',
-            '.........KbBKK..',
-            '........KbBK....',
-            '.......KbBK.....',
-            '......KbBK......',
-            '.....KbBK.......',
-            '....KbBK........',
-            '...KbBK.........',
-            '..KbBK..........',
-            '.KbBK...........',
-            '.KggK...........',
-            '..KK............',
-        ],
-    },
-    shield: {
-        name: 'Iron Kite Shield',
-        slotType: 'shield',
-        hands: 1,
-        typeLabel: 'Shield',
-        color: '#b4c2d8',
-        desc: 'Sturdy forged shield built to deflect blows in one hand.',
-        traits: { Guard: 'Solid block', Weight: 'Medium' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '..KKKKKKKKKKKK..',
-            '.KLLLLSSSSLLLLK.',
-            '.KLLWWSSSSSSLLK.',
-            '.KLLWSSGGSSSSLK.',
-            '.KLLSSGYYGSSSLK.',
-            '.KLLSSSGGSSSSLK.',
-            '.KLLSSSSSSSSSLK.',
-            '..KLLSSSSSSLLK..',
-            '..KLLSSSSSSLLK..',
-            '...KLLSSSSLLK...',
-            '....KLLSSLLK....',
-            '.....KLLLLK.....',
-            '......KLLK......',
-            '.......KK.......',
-            '................',
-        ],
-    },
-    towerShield: {
-        name: 'Fortress Shield',
-        slotType: 'shield',
-        hands: 2,
-        typeLabel: 'Shield',
-        color: '#ffe868',
-        desc: 'Rare wall-sized greatshield. Requires both hands to brace against giants and dragonfire.',
-        traits: { Guard: 'Immovable wall', Mobility: 'Slow' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '.KKKKKKKKKKKKKK.',
-            'KGGYYYYGGYYYYGGK',
-            'KGLWWWWSSWWWWLGK',
-            'KGLWWLLSSLLWWLGK',
-            'KGLSSLLGGLLSSLGK',
-            'KGLSSGGYYGGSSLGK',
-            'KGLSSGGYYGGSSLGK',
-            'KGLSSLLGGLLSSLGK',
-            'KGLSSLLLLLLSSLGK',
-            'KGLSSLLLLLLSSLGK',
-            'KGLSSSSSSSSSSLGK',
-            'KGLSSSSSSSSSSLGK',
-            '.KGLSSSSSSSSLGK.',
-            '.KGLLSSSSSSLLGK.',
-            '..KGGGGGGGGGGK..',
-            '...KKKKKKKKKK...',
-        ],
-    },
-    ironArmor: {
-        name: 'Iron Cuirass',
-        slotType: 'armor',
-        hands: 0,
-        typeLabel: 'Armor',
-        color: '#b4c2d8',
-        desc: 'Heavy forged chestplate strapped with a brass belt.',
-        traits: { Protection: 'High (Steel)' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '..KKKK....KKKK..',
-            '.KLLLLKKKKLLLLK.',
-            'KLLWWLLLLLLSSLLK',
-            'KLLWLLGGGGLLSSLK',
-            'KLLLLLGGGGLLSSSK',
-            '.KKLLSSSSSSLLKK.',
-            '..KLLSSSSSSLLK..',
-            '..KLLSSGGSSLLK..',
-            '..KLLSSSSSSLLK..',
-            '..KSSSSSSSSSSK..',
-            '..KGGGGGGGGGGK..',
-            '..KggGYYYYGggK..',
-            '...KKKKKKKKKK...',
-            '................',
-            '................',
-        ],
-    },
-    crimsonArmor: {
-        name: 'Crimson Plate',
-        slotType: 'armor',
-        hands: 0,
-        typeLabel: 'Armor',
-        color: '#e02838',
-        desc: 'Ruby-enameled battle armor warm to the touch.',
-        traits: { Protection: 'High', Ward: 'Heat resistant' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '..KKKK....KKKK..',
-            '.KRRRRKKKKRRRRK.',
-            'KRRppRRRRRRrrRRK',
-            'KRRpRRGGGGRRrrRK',
-            'KRRRRRGGGGRRrrrK',
-            '.KKRRrrrrrrRRKK.',
-            '..KRRrrrrrrRRK..',
-            '..KRRrrGGRrRRK..',
-            '..KRRrrrrrrRRK..',
-            '..KrrrrrrrrrrK..',
-            '..KGGGGGGGGGGK..',
-            '..KggGYYYYGggK..',
-            '...KKKKKKKKKK...',
-            '................',
-            '................',
-        ],
-    },
-    ring: {
-        name: 'Ruby Ring',
-        slotType: 'acc',
-        hands: 0,
-        typeLabel: 'Accessory',
-        color: '#ff8a94',
-        desc: 'Gold band set with a deep crimson ruby.',
-        traits: { Aura: 'Faint warmth' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '......KKKK......',
-            '.....KppRRK.....',
-            '....KpWRRRrK....',
-            '....KRRRRrrK....',
-            '...KKKrrrrKKK...',
-            '..KYYGGKKGGYYK..',
-            '.KYGKK....KKGYK.',
-            '.KYK........KYK.',
-            '.KGK........KGK.',
-            '.KGK........KGK.',
-            '..KGK......KGK..',
-            '...KGGKKKKGGK...',
-            '....KGGGGGGK....',
-            '.....KKKKKK.....',
-            '................',
-        ],
-    },
-    amulet: {
-        name: 'Sun Amulet',
-        slotType: 'acc',
-        hands: 0,
-        typeLabel: 'Accessory',
-        color: '#78c8ff',
-        desc: 'Sapphire pendant hanging on a delicate gold chain.',
-        traits: { Aura: 'Spell ward' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '....KK....KK....',
-            '...KYYK..KYYK...',
-            '...KYK....KYK...',
-            '....KYK..KYK....',
-            '.....KYKKYK.....',
-            '......KGGK......',
-            '....KKGGGGKK....',
-            '...KGGYccYGGK...',
-            '..KGYcWWWWcYGK..',
-            '..KGYcWUUWcYGK..',
-            '..KGGYcUUcYGGK..',
-            '...KGGYccYGGK...',
-            '....KGGGGGGK....',
-            '.....KKggKK.....',
-            '.......KK.......',
-            '................',
-        ],
-    },
-    artifact: {
-        name: 'Emerald Relic',
-        slotType: 'acc',
-        hands: 0,
-        typeLabel: 'Accessory',
-        color: '#8ef09c',
-        desc: 'Ancient brass chalice cradling a softly humming emerald.',
-        traits: {},
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '......KKKK......',
-            '....KKYYYYKK....',
-            '...KGYevveYGK...',
-            '..KGYeWVVVeYGK..',
-            '..KGeWVVVVVeGK..',
-            '..KGevVVVVvvGK..',
-            '..KGevvvvvvvGK..',
-            '...KGYvvvvYGK...',
-            '....KKGGGGKK....',
-            '.....KGYGGK.....',
-            '....KGGYYGGK....',
-            '...KGGGGGGGGK...',
-            '...KggggggggK...',
-            '....KKKKKKKK....',
-            '................',
-        ],
-    },
-    hpPotion: {
-        name: 'Health Potion',
-        slotType: 'consumable',
-        hands: 0,
-        typeLabel: 'Consumable',
-        color: '#e8e4f0',
-        desc: 'A corked vial of bright red elixir that mends wounds quickly.',
-        traits: { Use: 'Restores health' },
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '......KKKK......',
-            '......KttK......',
-            '......KbbK......',
-            '.....KAAAAK.....',
-            '......KAAK......',
-            '......KAaK......',
-            '....KKAAAAKK....',
-            '...KAAaaaaAAK...',
-            '..KAApRRRRRaaK..',
-            '..KApWWRRRRRrK..',
-            '..KApWRRRRRrrK..',
-            '..KARRRRRRrrrK..',
-            '..KAaRRRRrrrrK..',
-            '...KArrrrrrrK...',
-            '....KKrrrrKK....',
-            '.....KKKKKK.....',
-        ],
-    },
-    coins: {
-        name: 'Gold Coins',
-        slotType: 'misc',
-        hands: 0,
-        typeLabel: 'Currency',
-        color: '#ffe868',
-        desc: 'Shiny minted dungeon gold.',
-        traits: {},
-        res: 16,
-        style: 'pixel',
-        grid: [
-            '................',
-            '......KKKKK.....',
-            '....KKYYYYGKK...',
-            '...KYYWWWWYYGK..',
-            '...KYWYGGYYWGK..',
-            '..KKKWYGGYYWGK..',
-            '.KYYKKYYYYGGK...',
-            'KYYWWKYGGGGKK...',
-            'KYWYYGKGGGGK....',
-            'KYWGGYKKggKK....',
-            'KYWGGYKYYYYGK...',
-            'KYYGGKKYWWYYGK..',
-            '.KGGGKYWGYGGGK..',
-            '..KKKKYWGYGGGK..',
-            '......KYYYYGGK..',
-            '.......KKKKKK...',
-        ],
-    },
-};
-
-Object.entries(ITEM_TEMPLATES).forEach(([key, t]) => {
-    t.dataUrl = bakeAsciiUrl(t.grid, PAL, key);
-});
-
 const EQUIP_KEYS = ['mainHand', 'offHand', 'armor', 'acc1', 'acc2'];
 const EQUIP_LABEL = {
     mainHand: 'Main Hand',
@@ -507,26 +50,10 @@ const EQUIP_LABEL = {
     acc2: 'Accessory 2',
 };
 
-const DEFAULT_BAG = [
-    { id: 'sword', qty: 1 },
-    { id: 'shield', qty: 1 },
-    { id: 'axe', qty: 1 },
-    { id: 'staff', qty: 1 },
-    { id: 'towerShield', qty: 1 },
-    { id: 'ironArmor', qty: 1 },
-    { id: 'ring', qty: 1 },
-    { id: 'amulet', qty: 1 },
-    { id: 'hpPotion', qty: 5 },
-    { id: 'coins', qty: 140 },
-    null,
-    null,
-];
-
 // State
 let customItems = {};
 const equipped = { mainHand: null, offHand: null, armor: null, acc1: null, acc2: null };
 const bag = new Array(BAG_SIZE).fill(null);
-const svgRamCache = new Map();
 
 let lastActionResult = '';
 let selection = { area: 'bag', key: 0 };
@@ -586,13 +113,11 @@ function setSvgResSetting(val) {
 }
 
 function getIconStyleSetting() {
-    const val = getExtSettings().iconStyle;
-    return val === 'hd' ? 'hd' : 'pixel';
+    return getExtSettings().iconStyle === 'hd' ? 'hd' : 'pixel';
 }
 
 function setIconStyleSetting(val) {
-    const s = getExtSettings();
-    s.iconStyle = val === 'hd' ? 'hd' : 'pixel';
+    getExtSettings().iconStyle = val === 'hd' ? 'hd' : 'pixel';
     saveExtSettings();
 }
 
@@ -612,112 +137,6 @@ function savePromptTemplates(sysText, rpText) {
     s.rpPrompt = rpText;
     saveExtSettings();
     syncInventoryPrompt();
-}
-
-// ---------- Safe SVG Sanitizer & RAM Bake Cache ----------
-
-const ALLOWED_SVG_TAGS = new Set([
-    'svg', 'g', 'path', 'rect', 'circle', 'ellipse',
-    'line', 'polyline', 'polygon', 'defs', 'lineargradient',
-    'radialgradient', 'stop',
-]);
-
-const ALLOWED_SVG_ATTRS = new Set([
-    'viewbox', 'width', 'height', 'xmlns', 'd', 'x', 'y', 'x1', 'y1', 'x2', 'y2',
-    'cx', 'cy', 'r', 'rx', 'ry', 'points', 'fill', 'fill-opacity', 'stroke',
-    'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity',
-    'opacity', 'transform', 'offset', 'stop-color', 'stop-opacity', 'id',
-    'gradientunits', 'gradienttransform',
-]);
-
-export function sanitizeSvgMarkup(raw) {
-    if (typeof raw !== 'string') return null;
-    const trimmed = raw.trim();
-    if (!trimmed.toLowerCase().includes('<svg') || !trimmed.toLowerCase().includes('</svg>')) {
-        return null;
-    }
-
-    let doc;
-    try {
-        doc = new DOMParser().parseFromString(trimmed, 'image/svg+xml');
-    } catch {
-        return null;
-    }
-
-    if (doc.querySelector('parsererror')) return null;
-    const root = doc.documentElement;
-    if (!root || root.tagName.toLowerCase() !== 'svg') return null;
-
-    function cleanNode(node) {
-        const tag = node.tagName.toLowerCase();
-        if (!ALLOWED_SVG_TAGS.has(tag)) {
-            node.remove();
-            return;
-        }
-        const attrs = [...node.attributes];
-        for (const attr of attrs) {
-            const name = attr.name.toLowerCase();
-            const val = attr.value || '';
-            const lowerVal = val.toLowerCase();
-
-            if (!ALLOWED_SVG_ATTRS.has(name) || name.startsWith('on')) {
-                node.removeAttribute(attr.name);
-                continue;
-            }
-            if (lowerVal.includes('javascript:') || lowerVal.includes('http://') || lowerVal.includes('https://') || lowerVal.includes('data:')) {
-                node.removeAttribute(attr.name);
-                continue;
-            }
-            // Allow url(#internalGradient) only
-            if (lowerVal.includes('url(') && !/^url\(#[\w-]+\)$/i.test(val.trim())) {
-                node.removeAttribute(attr.name);
-            }
-        }
-        for (const child of [...node.children]) {
-            cleanNode(child);
-        }
-    }
-
-    cleanNode(root);
-    if (!root.children.length) return null;
-
-    root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    if (!root.hasAttribute('viewBox')) {
-        root.setAttribute('viewBox', '0 0 16 16');
-    }
-    return new XMLSerializer().serializeToString(root);
-}
-
-function bakeSvgIntoCache(svgMarkup, res, style, onReady) {
-    const cacheKey = `${res}:${style}:${svgMarkup}`;
-    if (svgRamCache.has(cacheKey)) {
-        return svgRamCache.get(cacheKey);
-    }
-
-    let finalSvg = svgMarkup;
-    if (style === 'pixel') {
-        finalSvg = finalSvg.replace(/<svg\b/i, '<svg shape-rendering="crispEdges"');
-    }
-
-    const img = new Image();
-    img.onload = () => {
-        try {
-            const c = document.createElement('canvas');
-            c.width = res;
-            c.height = res;
-            const cx = c.getContext('2d');
-            cx.imageSmoothingEnabled = style !== 'pixel';
-            cx.clearRect(0, 0, res, res);
-            cx.drawImage(img, 0, 0, res, res);
-            const url = c.toDataURL('image/png');
-            svgRamCache.set(cacheKey, url);
-            if (typeof onReady === 'function') onReady(url);
-        } catch {
-            // Leave fallback icon in place
-        }
-    };
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(finalSvg);
-    return null;
 }
 
 // ---------- Item Lookup & Custom Items ----------
@@ -818,7 +237,7 @@ function buildCustomItem(raw, useCurrentSettingsForNew = false) {
         ? raw.icon
         : FALLBACK_ICON_BY_SLOT[slotType];
 
-    // Stamp res & style at creation time so changing Settings only affects NEW items!
+    // Stamp res & style at creation time so changing Settings only affects NEW items
     let res;
     let style;
     if (useCurrentSettingsForNew) {
@@ -866,6 +285,7 @@ function buildCustomItem(raw, useCurrentSettingsForNew = false) {
     return { id, runtime };
 }
 
+// Accepts BOTH [CREATE_ITEM: { ... }] AND [ADD_ITEM: { ... }]
 function extractCreateItemTags(text) {
     const found = [];
     const markerRegex = /\[(CREATE_ITEM|ADD_ITEM):/gi;
@@ -875,7 +295,7 @@ function extractCreateItemTags(text) {
         let i = match.index + match[0].length;
         while (i < text.length && /\s/.test(text[i])) i++;
 
-        // Ignore normal [ADD_ITEM: item_id, qty] tags — only parse JSON objects { ... }
+        // Leave normal [ADD_ITEM: item_id, qty] tags for TAG_REGEX
         if (text[i] !== '{') {
             continue;
         }
@@ -938,7 +358,6 @@ function describeItemForPrompt(entry) {
 
 export function getInventoryPromptBlock() {
     const mainEntry = equipped.mainHand;
-    const offEntry = equipped.offHand;
     const mainTmpl = mainEntry ? getItemTemplate(mainEntry.id) : null;
     const holding2H = mainTmpl && getHands(mainTmpl) === 2;
 
@@ -1076,8 +495,7 @@ function saveInventory() {
 }
 
 export function loadInventoryState() {
-    // Wipe previous chat's RAM icon cache so memory stays lean on mobile
-    svgRamCache.clear();
+    clearSvgCache();
 
     const ctx = getCtx();
     const saved = hasActiveChat(ctx) ? ctx.chatMetadata[EXT_KEY] : null;
@@ -1091,7 +509,6 @@ export function loadInventoryState() {
             });
         }
 
-        // Migrate legacy weapon1/weapon2 saves cleanly if present
         const eqSrc = saved.equipped || {};
         equipped.mainHand = sanitizeEntry(eqSrc.mainHand ?? eqSrc.weapon1);
         equipped.offHand = sanitizeEntry(eqSrc.offHand ?? eqSrc.weapon2);
@@ -1099,7 +516,6 @@ export function loadInventoryState() {
         equipped.acc1 = sanitizeEntry(eqSrc.acc1);
         equipped.acc2 = sanitizeEntry(eqSrc.acc2);
 
-        // If mainHand is 2H, ensure offHand is null
         const mainTmpl = equipped.mainHand ? getItemTemplate(equipped.mainHand.id) : null;
         if (mainTmpl && getHands(mainTmpl) === 2) {
             equipped.offHand = null;
@@ -1220,7 +636,9 @@ function createAndAddCustomItem(rawJson) {
         customItems[built.id] = prevRuntime;
     }
 
-    const artInfo = built.runtime.svg ? `${built.runtime.res}×${built.runtime.res} ${built.runtime.style === 'pixel' ? 'Pixel' : 'HD'}` : 'fallback icon';
+    const artInfo = built.runtime.svg
+        ? `${built.runtime.res}×${built.runtime.res} ${built.runtime.style === 'pixel' ? 'Pixel' : 'HD'}`
+        : 'fallback icon';
     return {
         ok: addResult.ok,
         message: addResult.ok
@@ -1350,11 +768,9 @@ function equipFromBag(bagIdx, forcedSlot = null) {
     }
 
     if (isHandItem(tmpl) && getHands(tmpl) === 2) {
-        // Equipping a 2H weapon or 2H shield occupies BOTH hands
         const prevMain = equipped.mainHand;
         const prevOff = equipped.offHand;
 
-        // Need an extra empty slot if BOTH hands currently hold separate 1H items (and stack isn't splitting)
         if (entry.qty > 1) {
             const needed = (prevMain ? 1 : 0) + (prevOff ? 1 : 0);
             const emptySlots = bag.filter((b) => b === null).length;
@@ -1394,7 +810,6 @@ function equipFromBag(bagIdx, forcedSlot = null) {
     const compatible = getCompatibleSlots(tmpl.slotType);
     if (!compatible.length) return;
 
-    // If holding a 2H item and equipping a 1H hand item, swap into mainHand cleanly
     if (isHandItem(tmpl) && isOffHandLockedBy2H()) {
         const prev2H = equipped.mainHand;
         const targetSlot = forcedSlot === 'offHand' ? 'offHand' : 'mainHand';
@@ -1423,7 +838,6 @@ function equipFromBag(bagIdx, forcedSlot = null) {
 
     let targetSlot = forcedSlot && compatible.includes(forcedSlot) ? forcedSlot : null;
     if (!targetSlot) {
-        // Smart default: shields prefer Off Hand if empty; weapons prefer Main Hand if empty
         if (tmpl.slotType === 'shield' && !equipped.offHand) targetSlot = 'offHand';
         else targetSlot = compatible.find((k) => !equipped[k]) || compatible[0];
     }
@@ -1563,7 +977,6 @@ function renderInspector() {
     ui.name.style.color = tmpl.color;
     ui.type.textContent = entry.qty > 1 ? `${tmpl.typeLabel} (x${entry.qty})` : tmpl.typeLabel;
 
-    // Pills: 1H/2H + texture info
     if (isHandItem(tmpl)) {
         const pill = document.createElement('span');
         pill.className = 'st-inv-pill';
@@ -1577,7 +990,6 @@ function renderInspector() {
         : '16×16 Pixel';
     ui.metaRow.appendChild(artPill);
 
-    // Optional freeform AI traits
     Object.entries(tmpl.traits || {}).forEach(([k, v]) => {
         const row = document.createElement('div');
         row.className = 'st-inv-trait-row';
@@ -1664,12 +1076,8 @@ function renderSettingsPane() {
     const curRes = String(getSvgResSetting());
     const curStyle = getIconStyleSetting();
 
-    ui.resBtns.forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.val === curRes);
-    });
-    ui.styleBtns.forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.val === curStyle);
-    });
+    ui.resBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.val === curRes));
+    ui.styleBtns.forEach((btn) => btn.classList.toggle('active', btn.dataset.val === curStyle));
 }
 
 function setViewMode(mode) {
@@ -1962,7 +1370,6 @@ function createInventoryUI() {
         bagEls.push(slotRef);
     }
 
-    // Header actions
     ui.settingsBtn.addEventListener('click', () => setViewMode(viewMode === 'settings' ? 'bag' : 'settings'));
     ui.promptBtn.addEventListener('click', () => setViewMode(viewMode === 'prompts' ? 'bag' : 'prompts'));
     ui.arenaBtn.addEventListener('click', () => hooks.onOpenArena());
@@ -1974,7 +1381,6 @@ function createInventoryUI() {
         if (e.key === 'Escape' && overlayEl.classList.contains('open')) closeInventory();
     });
 
-    // Prompt editor events
     ui.tabSys.addEventListener('click', () => {
         activePromptTab = 'system';
         ui.promptText.blur();
@@ -2001,7 +1407,6 @@ function createInventoryUI() {
     });
     ui.promptBack.addEventListener('click', () => setViewMode('bag'));
 
-    // Settings events
     ui.resBtns.forEach((btn) => {
         btn.addEventListener('click', () => {
             setSvgResSetting(btn.dataset.val);
